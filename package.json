@@ -1,0 +1,13 @@
+{
+  "name": "lensy-pr-review-orientation",
+  "private": true,
+  "scripts": {
+    "build:extension": "tsc --project tsconfig.json",
+    "typecheck": "tsc --project tsconfig.json --noEmit",
+    "test": "npm run build:extension && node --test extensions/pr-review-orientation/test/review-model.test.mjs extensions/pr-review-orientation/test/review-view-model.test.mjs extensions/pr-review-orientation/test/github-repository.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}

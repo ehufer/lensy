@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "pr-review-orientation",
+      "displayName": "PR Review Orientation",
+      "description": "Orient human reviewers with a pull request overview, review cues, a change map, and on-demand diff context.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pullRequestUrl": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional HTTPS pull request URL; omit it to use the current branch's pull request."
+          }
+        }
+      },
+      "actions": [
+        {
+          "name": "get_review_brief",
+          "description": "Return the current pull request overview, description, change map, review cues, and diff links.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "pullRequestUrl": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Optional HTTPS pull request URL; omit it to use the open canvas's pull request or current branch."
+              }
+            }
+          }
+        },
+        {
+          "name": "get_file_context",
+          "description": "Return metadata and a direct GitHub diff link for one changed file in the open pull request.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "filePath": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Exact path of a file changed in the open pull request."
+              }
+            },
+            "required": ["filePath"]
+          }
+        },
+        {
+          "name": "get_diff_context",
+          "description": "Fetch a selected file patch or a bounded pull request patch for Copilot to analyze on demand.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "filePath": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Optional exact path of a changed file; omit it to fetch a bounded set of pull request patches."
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
