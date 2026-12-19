@@ -1,14 +1,33 @@
 declare module "@microsoft/copilot-sdk/extension" {
+    export interface ResponseSchema<T = unknown> {
+        parse(value: unknown): T;
+        toJSONSchema(): Record<string, unknown>;
+    }
+
+    export interface CopilotSession {
+        sendAndWait<T>(
+            options: {
+                readonly prompt: string;
+                readonly displayPrompt?: string;
+                readonly maxToolTurns?: number;
+            },
+            schema: ResponseSchema<T>,
+            timeout?: number,
+        ): Promise<T>;
+    }
+
     export interface CanvasActionContext {
         readonly instanceId: string;
         readonly input?: unknown;
         readonly workingDirectory?: string;
+        readonly session: CopilotSession;
     }
 
     export interface CanvasOpenContext {
         readonly instanceId: string;
         readonly input?: unknown;
         readonly workingDirectory?: string;
+        readonly session: CopilotSession;
     }
 
     export interface CanvasCloseContext {
@@ -44,5 +63,5 @@ declare module "@microsoft/copilot-sdk/extension" {
     export function createCanvas(options: CanvasDefinition): CanvasDefinition;
     export function joinSession(options: {
         readonly canvases: { readonly definitions: readonly CanvasDefinition[] };
-    }): Promise<unknown>;
+    }): Promise<CopilotSession>;
 }

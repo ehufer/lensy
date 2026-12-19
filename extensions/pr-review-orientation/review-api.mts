@@ -1,4 +1,12 @@
-import { parseReviewBrief, type Result, type ReviewBrief } from "./review-contract.mjs";
+import {
+    parseDiffContext,
+    parseReviewAnalysis,
+    parseReviewBrief,
+    type DiffContext,
+    type Result,
+    type ReviewAnalysis,
+    type ReviewBrief,
+} from "./review-contract.mjs";
 import type { ReviewApi } from "./review-view-model.mjs";
 
 type FetchPort = (input: string, init?: RequestInit) => Promise<Response>;
@@ -11,7 +19,7 @@ function messageFromError(value: unknown): string {
 }
 
 export function createReviewApi(fetchPort: FetchPort = (input, init) => fetch(input, init)): ReviewApi {
-    async function request(path: string, method: "GET" | "POST"): Promise<Result<ReviewBrief>> {
+    async function requestReview(path: string, method: "GET" | "POST"): Promise<Result<ReviewBrief>> {
         try {
             const response = await fetchPort(path, { method, headers: { Accept: "application/json" } });
             const payload: unknown = await response.json();
@@ -30,8 +38,55 @@ export function createReviewApi(fetchPort: FetchPort = (input, init) => fetch(in
         }
     }
 
+    async function analyze(): Promise<Result<ReviewAnalysis>> {
+        try {
+            const response = await fetchPort("/api/analyze", {
+                method: "POST",
+                headers: { Accept: "application/json" },
+            });
+            const payload: unknown = await response.json();
+            if (!response.ok) {
+                const message = isRecord(payload) && typeof payload.error === "string"
+                    ? payload.error
+                    : `Review analysis failed with status ${response.status}.`;
+                return { ok: false, error: message };
+            }
+            if (!isRecord(payload) || !("analysis" in payload)) {
+                return { ok: false, error: "The analysis service returned an unexpected response." };
+            }
+            return parseReviewAnalysis(payload.analysis);
+        } catch (error) {
+            return { ok: false, error: messageFromError(error) };
+        }
+    }
+
+    async function loadDiff(filePath: string): Promise<Result<DiffContext>> {
+        try {
+            const query = new URLSearchParams({ filePath });
+            const response = await fetchPort(`/api/diff?${query.toString()}`, {
+                method: "GET",
+                headers: { Accept: "application/json" },
+            });
+            const payload: unknown = await response.json();
+            if (!response.ok) {
+                const message = isRecord(payload) && typeof payload.error === "string"
+                    ? payload.error
+                    : `Patch request failed with status ${response.status}.`;
+                return { ok: false, error: message };
+            }
+            if (!isRecord(payload) || !("diff" in payload)) {
+                return { ok: false, error: "The patch service returned an unexpected response." };
+            }
+            return parseDiffContext(payload.diff);
+        } catch (error) {
+            return { ok: false, error: messageFromError(error) };
+        }
+    }
+
     return {
-        load: () => request("/api/review", "GET"),
-        refresh: () => request("/api/refresh", "POST"),
+        load: () => requestReview("/api/review", "GET"),
+        refresh: () => requestReview("/api/refresh", "POST"),
+        analyze,
+        loadDiff,
     };
 }

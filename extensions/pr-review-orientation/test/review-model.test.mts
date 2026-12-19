@@ -55,7 +55,7 @@ test("builds a navigable map and clearly labeled path-based review cues", () => 
     assert.equal(result.value.files[0]?.path, "db/migrations/002.sql");
     assert.match(result.value.files[0]?.diffUrl ?? "", /^https:\/\/github\.com\/acme\/lensy\/pull\/42\/files#diff-[a-f0-9]{64}$/);
     assert.deepEqual(
-        result.value.reviewCues.map(({ title }) => title),
+        result.value.heuristicReviewPrompts.map(({ title }) => title),
         [
             "Access control or authentication paths changed",
             "Database schema or migration paths changed",
@@ -78,7 +78,7 @@ test("flags absent test paths and larger diffs without presenting them as defect
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.deepEqual(
-        result.value.reviewCues.map(({ title }) => title),
+        result.value.heuristicReviewPrompts.map(({ title }) => title),
         ["No test/spec paths appear in the changed files", "Large change set"],
     );
 });

@@ -3,8 +3,8 @@ import {
     parsePullRequestTarget,
     type Result,
     type ReviewBrief,
-    type ReviewCue,
     type ReviewFile,
+    type ReviewPrompt,
 } from "./review-contract.mjs";
 
 const success = <T,>(value: T): Result<T> => ({ ok: true, value });
@@ -22,9 +22,9 @@ function parseCount(value: unknown, fallback: number): number {
     return isNonNegativeInteger(value) ? value : fallback;
 }
 
-function reviewCues(files: readonly ReviewFile[], additions: number, deletions: number): readonly ReviewCue[] {
+function heuristicReviewPrompts(files: readonly ReviewFile[], additions: number, deletions: number): readonly ReviewPrompt[] {
     const paths = files.map(({ path }) => path.toLowerCase());
-    const cues: ReviewCue[] = [];
+    const cues: ReviewPrompt[] = [];
 
     if (paths.some((path) => /(^|\/)(auth|authorization|authentication|permissions?|access-control|rbac)(\/|\.|$)/i.test(path))) {
         cues.push({
@@ -132,7 +132,7 @@ export function buildReviewBrief(input: unknown): Result<ReviewBrief> {
         changeMap: [...changeGroups].map(([name, group]) => ({ name, ...group })).sort((left, right) =>
             (right.additions + right.deletions) - (left.additions + left.deletions)
             || left.name.localeCompare(right.name)),
-        reviewCues: reviewCues(files, additions, deletions),
+        heuristicReviewPrompts: heuristicReviewPrompts(files, additions, deletions),
     };
 
     return success(model);

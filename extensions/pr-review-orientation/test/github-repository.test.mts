@@ -26,6 +26,9 @@ test("returns only a requested file patch", () => {
     if (!result.ok) return;
     assert.equal(result.value.selectedFile, "src/two.ts");
     assert.equal(result.value.totalFiles, 1);
+    assert.deepEqual(result.value.filePatches, [
+        { path: "src/two.ts", patch: "@@ -1 +1 @@\n-before\n+after" },
+    ]);
     assert.match(result.value.patch, /src\/two\.ts/);
     assert.doesNotMatch(result.value.patch, /src\/one\.ts/);
 });
@@ -40,6 +43,7 @@ test("caps patch output and reports files omitted by the cap", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.equal(result.value.patch.length, 40_000);
+    assert.equal(result.value.filePatches[0]?.patch.length, 40_000 - "diff -- src/large.ts\n".length);
     assert.equal(result.value.truncated, true);
     assert.equal(result.value.omittedFiles, 1);
     assert.match(result.value.note ?? "", /capped at 40,000 characters/);

@@ -25,9 +25,45 @@ export interface ChangeGroup {
     readonly deletions: number;
 }
 
-export interface ReviewCue {
+export interface ReviewPrompt {
     readonly title: string;
     readonly detail: string;
+}
+
+export type ReviewPriority = "high" | "medium" | "low";
+export type FindingSeverity = "high" | "medium" | "low" | "info";
+
+export interface ReviewFinding {
+    readonly severity: FindingSeverity;
+    readonly title: string;
+    readonly explanation: string;
+    readonly filePath: string;
+    readonly evidence: string;
+}
+
+export interface ReviewChange {
+    readonly id: string;
+    readonly priority: ReviewPriority;
+    readonly title: string;
+    readonly summary: string;
+    readonly filePaths: readonly string[];
+    readonly implications: readonly string[];
+    readonly findings: readonly ReviewFinding[];
+}
+
+export interface ReviewAnalysisCoverage {
+    readonly includedFiles: number;
+    readonly totalFiles: number;
+    readonly omittedFiles: number;
+    readonly truncated: boolean;
+    readonly note: string | null;
+}
+
+export interface ReviewAnalysis {
+    readonly summary: string;
+    readonly changes: readonly ReviewChange[];
+    readonly coverage: ReviewAnalysisCoverage;
+    readonly verificationNote: string | null;
 }
 
 export interface ReviewBrief {
@@ -44,13 +80,19 @@ export interface ReviewBrief {
     readonly changedFiles: number;
     readonly files: readonly ReviewFile[];
     readonly changeMap: readonly ChangeGroup[];
-    readonly reviewCues: readonly ReviewCue[];
+    readonly heuristicReviewPrompts: readonly ReviewPrompt[];
+}
+
+export interface DiffFilePatch {
+    readonly path: string;
+    readonly patch: string;
 }
 
 export interface DiffContext {
     readonly pullRequestUrl: string;
     readonly selectedFile: string | undefined;
     readonly patch: string;
+    readonly filePatches: readonly DiffFilePatch[];
     readonly includedFiles: number;
     readonly totalFiles: number;
     readonly omittedFiles: number;
@@ -128,9 +170,71 @@ function isChangeGroup(value: unknown): value is ChangeGroup {
         && isNonNegativeInteger(value.deletions);
 }
 
-function isReviewCue(value: unknown): value is ReviewCue {
+function isReviewPrompt(value: unknown): value is ReviewPrompt {
     if (!isRecord(value)) return false;
     return isString(value.title) && isString(value.detail);
+}
+
+function isOneOf<T extends string>(value: unknown, values: readonly T[]): value is T {
+    return typeof value === "string" && values.some((candidate) => candidate === value);
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+    return Array.isArray(value) && value.every(isString);
+}
+
+function isReviewFinding(value: unknown): value is ReviewFinding {
+    if (!isRecord(value)) return false;
+    return isOneOf(value.severity, ["high", "medium", "low", "info"])
+        && isString(value.title)
+        && isString(value.explanation)
+        && isString(value.filePath)
+        && isString(value.evidence);
+}
+
+function isReviewChange(value: unknown): value is ReviewChange {
+    if (!isRecord(value)) return false;
+    return isString(value.id)
+        && isOneOf(value.priority, ["high", "medium", "low"])
+        && isString(value.title)
+        && isString(value.summary)
+        && isStringArray(value.filePaths)
+        && isStringArray(value.implications)
+        && Array.isArray(value.findings)
+        && value.findings.every(isReviewFinding);
+}
+
+export function isReviewAnalysis(value: unknown): value is ReviewAnalysis {
+    if (!isRecord(value) || !isRecord(value.coverage)) return false;
+    const coverage = value.coverage;
+    return isString(value.summary)
+        && Array.isArray(value.changes)
+        && value.changes.every(isReviewChange)
+        && isNonNegativeInteger(coverage.includedFiles)
+        && isNonNegativeInteger(coverage.totalFiles)
+        && isNonNegativeInteger(coverage.omittedFiles)
+        && typeof coverage.truncated === "boolean"
+        && (coverage.note === null || isString(coverage.note))
+        && (value.verificationNote === null || isString(value.verificationNote));
+}
+
+function isDiffFilePatch(value: unknown): value is DiffFilePatch {
+    if (!isRecord(value)) return false;
+    return isString(value.path) && isString(value.patch);
+}
+
+export function isDiffContext(value: unknown): value is DiffContext {
+    if (!isRecord(value)) return false;
+    return isString(value.pullRequestUrl)
+        && (value.selectedFile === undefined || isString(value.selectedFile))
+        && isString(value.patch)
+        && Array.isArray(value.filePatches)
+        && value.filePatches.every(isDiffFilePatch)
+        && isNonNegativeInteger(value.includedFiles)
+        && isNonNegativeInteger(value.totalFiles)
+        && isNonNegativeInteger(value.omittedFiles)
+        && typeof value.truncated === "boolean"
+        && (value.note === null || isString(value.note));
 }
 
 export function isReviewBrief(value: unknown): value is ReviewBrief {
@@ -150,12 +254,24 @@ export function isReviewBrief(value: unknown): value is ReviewBrief {
         && value.files.every(isReviewFile)
         && Array.isArray(value.changeMap)
         && value.changeMap.every(isChangeGroup)
-        && Array.isArray(value.reviewCues)
-        && value.reviewCues.every(isReviewCue);
+        && Array.isArray(value.heuristicReviewPrompts)
+        && value.heuristicReviewPrompts.every(isReviewPrompt);
 }
 
 export function parseReviewBrief(value: unknown): Result<ReviewBrief> {
     return isReviewBrief(value)
         ? success(value)
         : failure("Pull request data did not match the expected review brief format.");
+}
+
+export function parseReviewAnalysis(value: unknown): Result<ReviewAnalysis> {
+    return isReviewAnalysis(value)
+        ? success(value)
+        : failure("Copilot returned review analysis in an unexpected format.");
+}
+
+export function parseDiffContext(value: unknown): Result<DiffContext> {
+    return isDiffContext(value)
+        ? success(value)
+        : failure("The review service returned patch context in an unexpected format.");
 }

@@ -4,8 +4,8 @@
   "canvases": [
     {
       "id": "pr-review-orientation",
-      "displayName": "PR Review Orientation",
-      "description": "Orient human reviewers with a pull request overview, review cues, a change map, and on-demand diff context.",
+      "displayName": "Interactive PR Review",
+      "description": "Review the most consequential pull request changes first, with implications, patch-backed findings, and interactive file context.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -20,7 +20,7 @@
       "actions": [
         {
           "name": "get_review_brief",
-          "description": "Return the current pull request overview, description, change map, review cues, and diff links.",
+          "description": "Return pull request metadata and file context for reviewer orientation; path and size cues are prompts, not findings.",
           "inputSchema": {
             "type": "object",
             "additionalProperties": false,
@@ -35,7 +35,7 @@
         },
         {
           "name": "get_file_context",
-          "description": "Return metadata and a direct GitHub diff link for one changed file in the open pull request.",
+          "description": "Return one changed file's metadata and direct diff link; path-based prompts are not defect findings.",
           "inputSchema": {
             "type": "object",
             "additionalProperties": false,
@@ -51,7 +51,7 @@
         },
         {
           "name": "get_diff_context",
-          "description": "Fetch a selected file patch or a bounded pull request patch for Copilot to analyze on demand.",
+          "description": "Fetch exact changed-file patches or a bounded pull request patch set for evidence-grounded review.",
           "inputSchema": {
             "type": "object",
             "additionalProperties": false,
