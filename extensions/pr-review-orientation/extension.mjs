@@ -71,7 +71,6 @@ const html = `<!doctype html>
       .priority-low { color: var(--text-color-muted, #656d76); background: var(--background-color-muted, #f6f8fa); }
       .implications, .findings { display: grid; gap: 10px; }
       .change-path { font-family: var(--font-mono, monospace); font-size: 12px; }
-      .review-snippet { min-width: 0; padding: 12px; border: 1px solid var(--border-color-default, #d1d9e0); border-radius: 8px; }
       .snippet-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
       .patch-panel { min-width: 0; }
       .finding { padding: 12px; border: 1px solid var(--border-color-default, #d1d9e0); border-radius: 8px; }

@@ -183,8 +183,8 @@ function renderChangeFile(
     snippet: ReviewSnippet,
     state: Extract<ReviewViewState, { kind: "ready" }>,
     viewModel: ReviewViewModel,
-): HTMLElement {
-    const node = element("div", "review-snippet");
+): DocumentFragment {
+    const node = document.createDocumentFragment();
     const heading = element("div", "snippet-heading");
     heading.append(fileLink(fileForPath(snippet.path, state.review)));
     if (snippet.generatedOutputPath) {
@@ -253,7 +253,8 @@ function renderChange(
 function renderReviewQueue(
     state: Extract<ReviewViewState, { kind: "ready" }>,
     viewModel: ReviewViewModel,
-): HTMLElement {
+): DocumentFragment {
+    const fragment = document.createDocumentFragment();
     const node = section("Review changes");
     node.append(element(
         "p",
@@ -295,7 +296,7 @@ function renderReviewQueue(
             jump.append(select);
             node.append(jump);
 
-            if (current) node.append(renderChange(current, state.analysis, state, viewModel));
+            if (current) fragment.append(renderChange(current, state.analysis, state, viewModel));
         }
     } else {
         node.append(element(
@@ -314,7 +315,8 @@ function renderReviewQueue(
         "muted analysis-note",
         "The PR description and patch are treated as untrusted data; the current conversation's Copilot tool policy still applies.",
     ));
-    return node;
+    fragment.prepend(node);
+    return fragment;
 }
 
 function renderReview(
