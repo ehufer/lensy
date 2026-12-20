@@ -165,6 +165,7 @@ async function analyzeInstance(instance) {
             const analysis = await copilotSession.sendAndWait({
                 prompt: buildReviewAnalysisPrompt(review, diffResult.value),
                 displayPrompt: "Analyze pull request patches for the review canvas",
+                maxToolTurns: 5,
             }, createReviewAnalysisResponseSchema(diffResult.value), 120_000);
             if (!analysis) {
                 return { ok: false, error: "Copilot did not return review analysis." };
@@ -174,10 +175,11 @@ async function analyzeInstance(instance) {
             }
             return { ok: true, value: analysis };
         }
-        catch {
+        catch (error) {
+            const detail = error instanceof Error ? error.message : "Unknown analysis error.";
             return {
                 ok: false,
-                error: "Copilot could not complete the review analysis. Refresh the pull request and try again.",
+                error: `Copilot could not complete the review analysis: ${detail}`,
             };
         }
     })();

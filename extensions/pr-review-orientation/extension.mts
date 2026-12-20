@@ -198,6 +198,7 @@ async function analyzeInstance(instance: ReviewCanvasInstance): Promise<Result<R
                 {
                     prompt: buildReviewAnalysisPrompt(review, diffResult.value),
                     displayPrompt: "Analyze pull request patches for the review canvas",
+                    maxToolTurns: 5,
                 },
                 createReviewAnalysisResponseSchema(diffResult.value),
                 120_000,
@@ -209,10 +210,11 @@ async function analyzeInstance(instance: ReviewCanvasInstance): Promise<Result<R
                 return { ok: false, error: "Pull request data changed during analysis. Analyze the refreshed patch again." };
             }
             return { ok: true, value: analysis };
-        } catch {
+        } catch (error) {
+            const detail = error instanceof Error ? error.message : "Unknown analysis error.";
             return {
                 ok: false,
-                error: "Copilot could not complete the review analysis. Refresh the pull request and try again.",
+                error: `Copilot could not complete the review analysis: ${detail}`,
             };
         }
     })();
