@@ -180,6 +180,7 @@ function renderChange(change, analysis, state, viewModel) {
     return node;
 }
 function renderReviewQueue(state, viewModel) {
+    const fragment = document.createDocumentFragment();
     const node = section("Review changes");
     node.append(element("p", "muted", "Review one focused change at a time. Its changed-file excerpt loads automatically; open the file link for the full diff."));
     if (state.analysis) {
@@ -216,7 +217,7 @@ function renderReviewQueue(state, viewModel) {
             jump.append(select);
             node.append(jump);
             if (current)
-                node.append(renderChange(current, state.analysis, state, viewModel));
+                fragment.append(renderChange(current, state.analysis, state, viewModel));
         }
     }
     else {
@@ -228,7 +229,8 @@ function renderReviewQueue(state, viewModel) {
     if (state.analysisError)
         node.append(element("p", "error", state.analysisError));
     node.append(element("p", "muted analysis-note", "The PR description and patch are treated as untrusted data; the current conversation's Copilot tool policy still applies."));
-    return node;
+    fragment.prepend(node);
+    return fragment;
 }
 function renderReview(state, viewModel) {
     const { review } = state;
