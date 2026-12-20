@@ -115,7 +115,6 @@ test("moves through the prioritized queue in both directions and keeps its order
     };
     const viewModel = createReviewViewModel(api);
     await viewModel.load();
-    await viewModel.analyze();
 
     let state = viewModel.getState();
     assert.equal(state.kind, "ready");
@@ -127,23 +126,49 @@ test("moves through the prioritized queue in both directions and keeps its order
         "low-change",
     ]);
 
-    viewModel.nextChange();
+    viewModel.nextReviewStep();
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
     assert.equal(state.currentChangeId, "medium-change");
 
-    viewModel.previousChange();
+    viewModel.previousReviewStep();
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
     assert.equal(state.currentChangeId, "high-change");
 
-    viewModel.previousChange();
+    viewModel.previousReviewStep();
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
     assert.equal(state.currentChangeId, "high-change");
+});
+
+test("automatically analyzes after loading and refreshing the pull request", async () => {
+    const review = makeReview("Automatic analysis");
+    const analysis = makeAnalysis();
+    let analysisCount = 0;
+    const api: ReviewApi = {
+        load: async () => ({ ok: true, value: review }),
+        refresh: async () => ({ ok: true, value: review }),
+        analyze: async () => {
+            analysisCount += 1;
+            return { ok: true, value: analysis };
+        },
+        loadDiff: async () => ({ ok: false, error: "Not used in this test." }),
+    };
+    const viewModel = createReviewViewModel(api);
+
+    await viewModel.load();
+    assert.equal(analysisCount, 1);
+    await viewModel.refresh();
+    assert.equal(analysisCount, 2);
+
+    const state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.analysis, analysis);
 });
 
 test("preserves the current change when analysis is refreshed", async () => {
@@ -158,7 +183,7 @@ test("preserves the current change when analysis is refreshed", async () => {
     const viewModel = createReviewViewModel(api);
     await viewModel.load();
     await viewModel.analyze();
-    viewModel.nextChange();
+    viewModel.nextReviewStep();
     await viewModel.analyze();
 
     const state = viewModel.getState();
@@ -167,49 +192,73 @@ test("preserves the current change when analysis is refreshed", async () => {
     assert.equal(state.currentChangeId, "medium-change");
 });
 
-test("expands file patch context on demand and reuses the loaded patch", async () => {
+test("loads one file patch at a time and navigates snippets automatically", async () => {
     const review = makeReview("Patch drill-down");
-    const diff: DiffContext = {
-        pullRequestUrl: review.url,
-        selectedFile: "src/routes.ts",
-        patch: "diff -- src/routes.ts\n+return true;",
-        filePatches: [{ path: "src/routes.ts", patch: "+return true;" }],
-        includedFiles: 1,
-        totalFiles: 1,
-        omittedFiles: 0,
-        truncated: false,
-        note: null,
+    const analysis = makeAnalysis();
+    const firstChange = analysis.changes[0];
+    if (!firstChange) throw new Error("Expected a prioritized change.");
+    const analysisWithSnippets: ReviewAnalysis = {
+        ...analysis,
+        changes: [
+            { ...firstChange, filePaths: ["src/routes.mjs", "src/routes.mts", "src/auth.ts"] },
+            ...analysis.changes.slice(1),
+        ],
     };
-    let loadCount = 0;
+    const loadedPaths: string[] = [];
     const api: ReviewApi = {
         load: async () => ({ ok: true, value: review }),
         refresh: async () => ({ ok: true, value: review }),
-        analyze: async () => ({ ok: true, value: makeAnalysis() }),
-        loadDiff: async () => {
-            loadCount += 1;
-            return { ok: true, value: diff };
+        analyze: async () => ({ ok: true, value: analysisWithSnippets }),
+        loadDiff: async (filePath): Promise<Result<DiffContext>> => {
+            loadedPaths.push(filePath);
+            return {
+                ok: true,
+                value: {
+                    pullRequestUrl: review.url,
+                    selectedFile: filePath,
+                    patch: `diff -- ${filePath}\n+changed line`,
+                    filePatches: [{ path: filePath, patch: "+changed line" }],
+                    includedFiles: 1,
+                    totalFiles: 1,
+                    omittedFiles: 0,
+                    truncated: false,
+                    note: null,
+                },
+            };
         },
     };
     const viewModel = createReviewViewModel(api);
     await viewModel.load();
-    viewModel.togglePatchContext("src/routes.ts");
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
     let state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
-    assert.deepEqual(state.loadingDiffPaths, ["src/routes.ts"]);
+    assert.equal(state.currentSnippetIndex, 0);
+    assert.deepEqual(loadedPaths, ["src/routes.mts"]);
+    assert.equal(state.diffContexts["src/routes.mts"]?.selectedFile, "src/routes.mts");
 
+    viewModel.nextReviewStep();
     await new Promise<void>((resolve) => setImmediate(resolve));
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
-    assert.equal(state.diffContexts["src/routes.ts"], diff);
+    assert.equal(state.currentSnippetIndex, 1);
+    assert.deepEqual(loadedPaths, ["src/routes.mts", "src/auth.ts"]);
 
-    viewModel.togglePatchContext("src/routes.ts");
-    viewModel.togglePatchContext("src/routes.ts");
+    viewModel.nextReviewStep();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
-    assert.equal(loadCount, 1);
-    assert.deepEqual(state.expandedFilePaths, ["src/routes.ts"]);
+    assert.equal(state.currentChangeId, "medium-change");
+    assert.equal(state.currentSnippetIndex, 0);
+    assert.deepEqual(loadedPaths, ["src/routes.mts", "src/auth.ts", "src/session.ts"]);
+
+    viewModel.previousReviewStep();
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.currentChangeId, "high-change");
+    assert.equal(state.currentSnippetIndex, 1);
 });

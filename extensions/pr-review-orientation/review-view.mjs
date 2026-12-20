@@ -1,3 +1,4 @@
+import { reviewStepsForAnalysis, } from "./review-view-model.mjs";
 function element(tag, className, text) {
     const node = document.createElement(tag);
     if (className)
@@ -62,6 +63,15 @@ function fileLink(file) {
     link.rel = "noreferrer";
     return link;
 }
+function fileForPath(filePath, review) {
+    return review.files.find(({ path }) => path === filePath) ?? {
+        path: filePath,
+        changeType: "CHANGED",
+        additions: 0,
+        deletions: 0,
+        diffUrl: `${review.url}/files`,
+    };
+}
 function renderFiles(files) {
     const details = element("details");
     details.append(element("summary", undefined, `All changed files (${formatCount(files.length)})`));
@@ -87,9 +97,7 @@ function makeButton(label, action, disabled = false) {
     button.addEventListener("click", action);
     return button;
 }
-function renderPatchContext(filePath, state) {
-    if (!state.expandedFilePaths.includes(filePath))
-        return null;
+function renderPatchContext(filePath, state, viewModel) {
     const panel = element("div", "patch-panel");
     if (state.loadingDiffPaths.includes(filePath)) {
         panel.append(element("p", "muted", "Loading patch context…"));
@@ -98,6 +106,7 @@ function renderPatchContext(filePath, state) {
     const error = state.diffErrors[filePath];
     if (error) {
         panel.append(element("p", "error", error));
+        panel.append(makeButton("Retry excerpt", () => viewModel.retrySnippet()));
         return panel;
     }
     const diff = state.diffContexts[filePath];
@@ -115,39 +124,42 @@ function renderFinding(finding, state) {
     const card = element("article", "finding");
     const heading = element("div", "finding-heading");
     heading.append(element("span", `priority priority-${finding.severity}`, finding.severity), element("strong", undefined, finding.title));
-    card.append(heading, element("p", undefined, finding.explanation), fileLink(state.review.files.find(({ path }) => path === finding.filePath) ?? {
-        path: finding.filePath,
-        changeType: "CHANGED",
-        additions: 0,
-        deletions: 0,
-        diffUrl: `${state.review.url}/files`,
-    }), element("pre", "finding-evidence", finding.evidence));
+    card.append(heading, element("p", undefined, finding.explanation), fileLink(fileForPath(finding.filePath, state.review)), element("pre", "finding-evidence", finding.evidence));
     return card;
 }
-function renderChangeFile(filePath, state, viewModel) {
-    const node = element("div", "change-file");
-    const file = state.review.files.find(({ path }) => path === filePath);
-    if (file)
-        node.append(fileLink(file));
-    else
-        node.append(element("span", "change-path", filePath));
-    const expanded = state.expandedFilePaths.includes(filePath);
-    node.append(makeButton(expanded ? "Hide patch" : "Inspect patch", () => viewModel.togglePatchContext(filePath)));
-    const patchPanel = renderPatchContext(filePath, state);
-    if (patchPanel)
-        node.append(patchPanel);
+function renderChangeFile(snippet, state, viewModel) {
+    const node = element("div", "review-snippet");
+    const heading = element("div", "snippet-heading");
+    heading.append(fileLink(fileForPath(snippet.path, state.review)));
+    if (snippet.generatedOutputPath) {
+        heading.append(element("span", "muted", "Generated output:"), fileLink(fileForPath(snippet.generatedOutputPath, state.review)));
+    }
+    node.append(heading, renderPatchContext(snippet.path, state, viewModel));
     return node;
 }
-function renderChange(change, index, analysis, state, viewModel) {
+function renderChange(change, analysis, state, viewModel) {
     const node = section("Prioritized change");
     const header = element("div", "change-heading");
-    header.append(element("span", `priority priority-${change.priority}`, `${change.priority} priority`), element("span", "muted", `Change ${index + 1} of ${analysis.changes.length}`));
+    header.append(element("span", `priority priority-${change.priority}`, `${change.priority} priority`));
     node.append(header, element("h3", undefined, change.title), element("p", "review-summary", change.summary));
-    const paths = element("div", "change-paths");
-    for (const path of change.filePaths) {
-        paths.append(renderChangeFile(path, state, viewModel));
+    const reviewSteps = reviewStepsForAnalysis(analysis);
+    const reviewStepIndex = reviewSteps.findIndex((step) => step.changeId === change.id && step.snippetIndex === state.currentSnippetIndex);
+    const currentStep = reviewSteps[reviewStepIndex];
+    const progress = currentStep
+        ? currentStep.snippetCount > 0
+            ? `Change ${currentStep.changeIndex + 1} of ${analysis.changes.length} · Snippet ${currentStep.snippetIndex + 1} of ${currentStep.snippetCount}`
+            : `Change ${currentStep.changeIndex + 1} of ${analysis.changes.length} · No code excerpt`
+        : "Review step unavailable";
+    const navigation = element("nav", "review-nav");
+    navigation.setAttribute("aria-label", "Review steps");
+    navigation.append(makeButton("Previous", () => viewModel.previousReviewStep(), reviewStepIndex <= 0), element("div", "change-count", progress), makeButton("Next", () => viewModel.nextReviewStep(), reviewStepIndex < 0 || reviewStepIndex >= reviewSteps.length - 1));
+    node.append(navigation);
+    if (currentStep?.snippet) {
+        node.append(renderChangeFile(currentStep.snippet, state, viewModel));
     }
-    node.append(paths);
+    else {
+        node.append(element("p", "empty", "No changed-file snippets were associated with this change."));
+    }
     if (change.implications.length > 0) {
         node.append(element("h4", undefined, "Implications"));
         const list = element("ul", "implications");
@@ -169,7 +181,7 @@ function renderChange(change, index, analysis, state, viewModel) {
 }
 function renderReviewQueue(state, viewModel) {
     const node = section("Review changes");
-    node.append(element("p", "muted", "Copilot reviews fetched patches on demand. Findings appear only when their cited changed lines match the patch."));
+    node.append(element("p", "muted", "Review one focused change at a time. Its changed-file excerpt loads automatically; open the file link for the full diff."));
     if (state.analysis) {
         node.append(element("p", "review-summary", state.analysis.summary));
         if (state.analysis.coverage.note) {
@@ -190,10 +202,6 @@ function renderReviewQueue(state, viewModel) {
             const selectedIndex = changes.findIndex(({ id }) => id === state.currentChangeId);
             const index = selectedIndex < 0 ? 0 : selectedIndex;
             const current = changes[index >= 0 ? index : 0];
-            const navigation = element("nav", "change-nav");
-            navigation.setAttribute("aria-label", "Prioritized review changes");
-            navigation.append(makeButton("Previous change", () => viewModel.previousChange(), index <= 0), element("div", "change-count", `Change ${Math.max(index, 0) + 1} of ${changes.length}`), makeButton("Next change", () => viewModel.nextChange(), index < 0 || index >= changes.length - 1));
-            node.append(navigation);
             const jump = element("div", "change-jump");
             jump.append(element("label", "muted", "Jump to a prioritized change"));
             const select = element("select");
@@ -208,19 +216,18 @@ function renderReviewQueue(state, viewModel) {
             jump.append(select);
             node.append(jump);
             if (current)
-                node.append(renderChange(current, Math.max(index, 0), state.analysis, state, viewModel));
+                node.append(renderChange(current, state.analysis, state, viewModel));
         }
     }
     else {
-        node.append(element("p", "muted", "Run a focused Copilot analysis to get an impact-ordered review queue, implications, and findings tied to changed-line evidence."));
+        node.append(element("p", "muted", "The focused Copilot analysis starts automatically after the pull request loads."));
     }
     if (state.analysisStatus === "analyzing") {
         node.append(element("p", "muted analysis-note", "Analyzing the fetched patch with Copilot…"));
     }
     if (state.analysisError)
         node.append(element("p", "error", state.analysisError));
-    node.append(makeButton(state.analysis ? "Reanalyze patches" : "Analyze with Copilot", () => { void viewModel.analyze(); }, state.analysisStatus === "analyzing"));
-    node.append(element("p", "muted analysis-note", "This starts a focused, one-turn Copilot analysis in this conversation. The PR description and patch are treated as untrusted data; the current conversation's Copilot tool policy still applies."));
+    node.append(element("p", "muted analysis-note", "The PR description and patch are treated as untrusted data; the current conversation's Copilot tool policy still applies."));
     return node;
 }
 function renderReview(state, viewModel) {
