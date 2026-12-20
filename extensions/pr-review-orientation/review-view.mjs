@@ -169,7 +169,7 @@ function renderChange(change, index, analysis, state, viewModel) {
 }
 function renderReviewQueue(state, viewModel) {
     const node = section("Review changes");
-    node.append(element("p", "muted", "Copilot reviews fetched patches on demand. Findings appear only when their cited changed lines match the patch."));
+    node.append(element("p", "muted", "Copilot automatically reviews fetched patches after the pull request loads and after each refresh. Findings appear only when their cited changed lines match the patch."));
     if (state.analysis) {
         node.append(element("p", "review-summary", state.analysis.summary));
         if (state.analysis.coverage.note) {
@@ -212,15 +212,14 @@ function renderReviewQueue(state, viewModel) {
         }
     }
     else {
-        node.append(element("p", "muted", "Run a focused Copilot analysis to get an impact-ordered review queue, implications, and findings tied to changed-line evidence."));
+        node.append(element("p", "muted", "The focused Copilot analysis starts automatically after the pull request loads."));
     }
     if (state.analysisStatus === "analyzing") {
         node.append(element("p", "muted analysis-note", "Analyzing the fetched patch with Copilot…"));
     }
     if (state.analysisError)
         node.append(element("p", "error", state.analysisError));
-    node.append(makeButton(state.analysis ? "Reanalyze patches" : "Analyze with Copilot", () => { void viewModel.analyze(); }, state.analysisStatus === "analyzing"));
-    node.append(element("p", "muted analysis-note", "This starts a focused, one-turn Copilot analysis in this conversation. The PR description and patch are treated as untrusted data; the current conversation's Copilot tool policy still applies."));
+    node.append(element("p", "muted analysis-note", "The PR description and patch are treated as untrusted data; the current conversation's Copilot tool policy still applies."));
     return node;
 }
 function renderReview(state, viewModel) {

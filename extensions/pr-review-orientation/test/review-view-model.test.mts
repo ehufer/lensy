@@ -115,7 +115,6 @@ test("moves through the prioritized queue in both directions and keeps its order
     };
     const viewModel = createReviewViewModel(api);
     await viewModel.load();
-    await viewModel.analyze();
 
     let state = viewModel.getState();
     assert.equal(state.kind, "ready");
@@ -144,6 +143,32 @@ test("moves through the prioritized queue in both directions and keeps its order
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
     assert.equal(state.currentChangeId, "high-change");
+});
+
+test("automatically analyzes after loading and refreshing the pull request", async () => {
+    const review = makeReview("Automatic analysis");
+    const analysis = makeAnalysis();
+    let analysisCount = 0;
+    const api: ReviewApi = {
+        load: async () => ({ ok: true, value: review }),
+        refresh: async () => ({ ok: true, value: review }),
+        analyze: async () => {
+            analysisCount += 1;
+            return { ok: true, value: analysis };
+        },
+        loadDiff: async () => ({ ok: false, error: "Not used in this test." }),
+    };
+    const viewModel = createReviewViewModel(api);
+
+    await viewModel.load();
+    assert.equal(analysisCount, 1);
+    await viewModel.refresh();
+    assert.equal(analysisCount, 2);
+
+    const state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.analysis, analysis);
 });
 
 test("preserves the current change when analysis is refreshed", async () => {

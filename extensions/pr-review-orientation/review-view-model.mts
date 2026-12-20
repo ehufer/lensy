@@ -214,6 +214,7 @@ export function createReviewViewModel(api: ReviewApi): ReviewViewModel {
             dispatch(result.ok
                 ? { type: "load-success", review: result.value }
                 : { type: "load-error", message: result.error });
+            if (result.ok) await analyze();
         } catch (error) {
             if (requestId === requestVersion) dispatch({ type: "load-error", message: errorMessage(error) });
         }
@@ -229,6 +230,7 @@ export function createReviewViewModel(api: ReviewApi): ReviewViewModel {
             dispatch(result.ok
                 ? { type: "refresh-success", review: result.value }
                 : { type: "refresh-error", message: result.error });
+            if (result.ok) await analyze();
         } catch (error) {
             if (requestId === requestVersion) dispatch({ type: "refresh-error", message: errorMessage(error) });
         }
