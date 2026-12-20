@@ -165,6 +165,7 @@ async function analyzeInstance(instance) {
             const analysis = await copilotSession.sendAndWait({
                 prompt: buildReviewAnalysisPrompt(review, diffResult.value),
                 displayPrompt: "Analyze pull request patches for the review canvas",
+                maxToolTurns: 1,
             }, createReviewAnalysisResponseSchema(diffResult.value), 120_000);
             if (!analysis) {
                 return { ok: false, error: "Copilot did not return review analysis." };
