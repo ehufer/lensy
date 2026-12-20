@@ -63,7 +63,7 @@ const html = `<!doctype html>
       .error, .refresh-error { padding: 14px; border: 1px solid var(--true-color-red-muted, #ffebe9); border-radius: 8px; background: var(--true-color-red-muted, #ffebe9); }
       .empty { color: var(--text-color-muted, #656d76); }
       .review-summary { font-size: 15px; line-height: 1.55; }
-      .change-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0; }
+      .review-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0; }
       .change-count { text-align: center; font-variant-numeric: tabular-nums; }
       .priority { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
       .priority-high { color: var(--true-color-red, #cf222e); background: var(--true-color-red-muted, #ffebe9); }
@@ -71,7 +71,6 @@ const html = `<!doctype html>
       .priority-low { color: var(--text-color-muted, #656d76); background: var(--background-color-muted, #f6f8fa); }
       .implications, .findings { display: grid; gap: 10px; }
       .change-path { font-family: var(--font-mono, monospace); font-size: 12px; }
-      .snippet-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; }
       .review-snippet { min-width: 0; padding: 12px; border: 1px solid var(--border-color-default, #d1d9e0); border-radius: 8px; }
       .snippet-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
       .patch-panel { min-width: 0; }
@@ -83,7 +82,7 @@ const html = `<!doctype html>
       .analysis-note { margin-top: 10px; font-size: 12px; }
       details { margin-top: 12px; }
       details > summary { cursor: pointer; color: var(--text-color-muted, #656d76); }
-      @media (max-width: 560px) { body { padding: 16px; } header { align-items: flex-start; } .file { align-items: flex-start; flex-direction: column; gap: 4px; } .change-nav, .snippet-nav, .snippet-heading { align-items: stretch; } .snippet-heading { flex-direction: column; } }
+      @media (max-width: 560px) { body { padding: 16px; } header { align-items: flex-start; } .file { align-items: flex-start; flex-direction: column; gap: 4px; } .review-nav, .snippet-heading { align-items: stretch; } .snippet-heading { flex-direction: column; } }
     </style>
   </head>
   <body>

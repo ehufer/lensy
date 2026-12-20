@@ -1,4 +1,4 @@
-import { reviewSnippetsForFiles, } from "./review-view-model.mjs";
+import { reviewStepsForAnalysis, } from "./review-view-model.mjs";
 function element(tag, className, text) {
     const node = document.createElement(tag);
     if (className)
@@ -137,22 +137,25 @@ function renderChangeFile(snippet, state, viewModel) {
     node.append(heading, renderPatchContext(snippet.path, state, viewModel));
     return node;
 }
-function renderChange(change, index, analysis, state, viewModel) {
+function renderChange(change, analysis, state, viewModel) {
     const node = section("Prioritized change");
     const header = element("div", "change-heading");
-    header.append(element("span", `priority priority-${change.priority}`, `${change.priority} priority`), element("span", "muted", `Change ${index + 1} of ${analysis.changes.length}`));
+    header.append(element("span", `priority priority-${change.priority}`, `${change.priority} priority`));
     node.append(header, element("h3", undefined, change.title), element("p", "review-summary", change.summary));
-    const snippets = reviewSnippetsForFiles(change.filePaths);
-    const snippetCount = snippets.length;
-    if (snippetCount > 0) {
-        const snippetIndex = Math.min(state.currentSnippetIndex, snippetCount - 1);
-        const snippetNavigation = element("nav", "snippet-nav");
-        snippetNavigation.setAttribute("aria-label", "Changed-file snippets");
-        snippetNavigation.append(makeButton("Previous snippet", () => viewModel.previousSnippet(), snippetIndex <= 0), element("div", "change-count", `Snippet ${snippetIndex + 1} of ${snippetCount}`), makeButton("Next snippet", () => viewModel.nextSnippet(), snippetIndex >= snippetCount - 1));
-        node.append(snippetNavigation);
-        const snippet = snippets[snippetIndex];
-        if (snippet)
-            node.append(renderChangeFile(snippet, state, viewModel));
+    const reviewSteps = reviewStepsForAnalysis(analysis);
+    const reviewStepIndex = reviewSteps.findIndex((step) => step.changeId === change.id && step.snippetIndex === state.currentSnippetIndex);
+    const currentStep = reviewSteps[reviewStepIndex];
+    const progress = currentStep
+        ? currentStep.snippetCount > 0
+            ? `Change ${currentStep.changeIndex + 1} of ${analysis.changes.length} · Snippet ${currentStep.snippetIndex + 1} of ${currentStep.snippetCount}`
+            : `Change ${currentStep.changeIndex + 1} of ${analysis.changes.length} · No code excerpt`
+        : "Review step unavailable";
+    const navigation = element("nav", "review-nav");
+    navigation.setAttribute("aria-label", "Review steps");
+    navigation.append(makeButton("Previous", () => viewModel.previousReviewStep(), reviewStepIndex <= 0), element("div", "change-count", progress), makeButton("Next", () => viewModel.nextReviewStep(), reviewStepIndex < 0 || reviewStepIndex >= reviewSteps.length - 1));
+    node.append(navigation);
+    if (currentStep?.snippet) {
+        node.append(renderChangeFile(currentStep.snippet, state, viewModel));
     }
     else {
         node.append(element("p", "empty", "No changed-file snippets were associated with this change."));
@@ -199,10 +202,6 @@ function renderReviewQueue(state, viewModel) {
             const selectedIndex = changes.findIndex(({ id }) => id === state.currentChangeId);
             const index = selectedIndex < 0 ? 0 : selectedIndex;
             const current = changes[index >= 0 ? index : 0];
-            const navigation = element("nav", "change-nav");
-            navigation.setAttribute("aria-label", "Prioritized review changes");
-            navigation.append(makeButton("Previous change", () => viewModel.previousChange(), index <= 0), element("div", "change-count", `Change ${Math.max(index, 0) + 1} of ${changes.length}`), makeButton("Next change", () => viewModel.nextChange(), index < 0 || index >= changes.length - 1));
-            node.append(navigation);
             const jump = element("div", "change-jump");
             jump.append(element("label", "muted", "Jump to a prioritized change"));
             const select = element("select");
@@ -217,7 +216,7 @@ function renderReviewQueue(state, viewModel) {
             jump.append(select);
             node.append(jump);
             if (current)
-                node.append(renderChange(current, Math.max(index, 0), state.analysis, state, viewModel));
+                node.append(renderChange(current, state.analysis, state, viewModel));
         }
     }
     else {

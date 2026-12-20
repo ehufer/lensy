@@ -28,6 +28,32 @@ export function reviewSnippetsForFiles(filePaths) {
     }
     return snippets;
 }
+export function reviewStepsForAnalysis(analysis) {
+    const steps = [];
+    analysis.changes.forEach((change, changeIndex) => {
+        const snippets = reviewSnippetsForFiles(change.filePaths);
+        if (snippets.length === 0) {
+            steps.push({
+                changeId: change.id,
+                changeIndex,
+                snippetIndex: 0,
+                snippetCount: 0,
+                snippet: null,
+            });
+            return;
+        }
+        snippets.forEach((snippet, snippetIndex) => {
+            steps.push({
+                changeId: change.id,
+                changeIndex,
+                snippetIndex,
+                snippetCount: snippets.length,
+                snippet,
+            });
+        });
+    });
+    return steps;
+}
 export function reduceReviewViewState(state, event) {
     switch (event.type) {
         case "load-start":
@@ -107,13 +133,13 @@ export function reduceReviewViewState(state, event) {
             return analysisState(state, (ready) => ready.analysis?.changes.some(({ id }) => id === event.changeId)
                 ? { ...ready, currentChangeId: event.changeId, currentSnippetIndex: 0 }
                 : ready);
-        case "snippet-selected":
+        case "review-step-selected":
             return analysisState(state, (ready) => {
-                const currentChange = ready.analysis?.changes.find(({ id }) => id === ready.currentChangeId);
-                return currentChange && Number.isInteger(event.index)
-                    && event.index >= 0
-                    && event.index < reviewSnippetsForFiles(currentChange.filePaths).length
-                    ? { ...ready, currentSnippetIndex: event.index }
+                if (!ready.analysis || !Number.isInteger(event.index))
+                    return ready;
+                const step = reviewStepsForAnalysis(ready.analysis)[event.index];
+                return step
+                    ? { ...ready, currentChangeId: step.changeId, currentSnippetIndex: step.snippetIndex }
                     : ready;
             });
         case "diff-load-start":
@@ -257,33 +283,22 @@ export function createReviewViewModel(api) {
         if (filePath)
             void loadDiff(filePath);
     };
-    const navigateChange = (offset) => {
+    const navigateReviewStep = (offset) => {
         if (state.kind !== "ready" || !state.analysis)
             return;
-        const currentIndex = changeIndex(state.analysis, state.currentChangeId);
-        const next = state.analysis.changes[currentIndex + offset];
-        if (next) {
-            dispatch({ type: "change-selected", changeId: next.id });
-            loadCurrentSnippet();
-        }
+        const { analysis, currentChangeId, currentSnippetIndex } = state;
+        const steps = reviewStepsForAnalysis(analysis);
+        const currentIndex = steps.findIndex((step) => step.changeId === currentChangeId && step.snippetIndex === currentSnippetIndex);
+        const nextIndex = currentIndex + offset;
+        if (currentIndex < 0 || nextIndex < 0 || nextIndex >= steps.length)
+            return;
+        dispatch({ type: "review-step-selected", index: nextIndex });
+        loadCurrentSnippet();
     };
     const selectChange = (changeId) => {
         if (state.kind !== "ready" || !state.analysis?.changes.some(({ id }) => id === changeId))
             return;
         dispatch({ type: "change-selected", changeId });
-        loadCurrentSnippet();
-    };
-    const navigateSnippet = (offset) => {
-        if (state.kind !== "ready" || !state.analysis)
-            return;
-        const { analysis, currentChangeId, currentSnippetIndex } = state;
-        const currentChange = analysis.changes.find(({ id }) => id === currentChangeId);
-        if (!currentChange)
-            return;
-        const nextIndex = currentSnippetIndex + offset;
-        if (nextIndex < 0 || nextIndex >= reviewSnippetsForFiles(currentChange.filePaths).length)
-            return;
-        dispatch({ type: "snippet-selected", index: nextIndex });
         loadCurrentSnippet();
     };
     return {
@@ -292,11 +307,9 @@ export function createReviewViewModel(api) {
         load,
         refresh,
         analyze,
-        previousChange: () => navigateChange(-1),
-        nextChange: () => navigateChange(1),
+        previousReviewStep: () => navigateReviewStep(-1),
+        nextReviewStep: () => navigateReviewStep(1),
         selectChange,
-        previousSnippet: () => navigateSnippet(-1),
-        nextSnippet: () => navigateSnippet(1),
         retrySnippet: loadCurrentSnippet,
     };
 }

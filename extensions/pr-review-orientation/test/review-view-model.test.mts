@@ -126,19 +126,19 @@ test("moves through the prioritized queue in both directions and keeps its order
         "low-change",
     ]);
 
-    viewModel.nextChange();
+    viewModel.nextReviewStep();
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
     assert.equal(state.currentChangeId, "medium-change");
 
-    viewModel.previousChange();
+    viewModel.previousReviewStep();
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
     assert.equal(state.currentChangeId, "high-change");
 
-    viewModel.previousChange();
+    viewModel.previousReviewStep();
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
@@ -183,7 +183,7 @@ test("preserves the current change when analysis is refreshed", async () => {
     const viewModel = createReviewViewModel(api);
     await viewModel.load();
     await viewModel.analyze();
-    viewModel.nextChange();
+    viewModel.nextReviewStep();
     await viewModel.analyze();
 
     const state = viewModel.getState();
@@ -238,7 +238,7 @@ test("loads one file patch at a time and navigates snippets automatically", asyn
     assert.deepEqual(loadedPaths, ["src/routes.mts"]);
     assert.equal(state.diffContexts["src/routes.mts"]?.selectedFile, "src/routes.mts");
 
-    viewModel.nextSnippet();
+    viewModel.nextReviewStep();
     await new Promise<void>((resolve) => setImmediate(resolve));
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
@@ -246,12 +246,19 @@ test("loads one file patch at a time and navigates snippets automatically", asyn
     assert.equal(state.currentSnippetIndex, 1);
     assert.deepEqual(loadedPaths, ["src/routes.mts", "src/auth.ts"]);
 
-    viewModel.previousSnippet();
-    viewModel.nextChange();
+    viewModel.nextReviewStep();
     await new Promise<void>((resolve) => setImmediate(resolve));
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
+    assert.equal(state.currentChangeId, "medium-change");
     assert.equal(state.currentSnippetIndex, 0);
     assert.deepEqual(loadedPaths, ["src/routes.mts", "src/auth.ts", "src/session.ts"]);
+
+    viewModel.previousReviewStep();
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.currentChangeId, "high-change");
+    assert.equal(state.currentSnippetIndex, 1);
 });
