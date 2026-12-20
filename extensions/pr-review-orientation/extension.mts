@@ -36,6 +36,7 @@ const instances = new Map<string, ReviewCanvasInstance>();
 const viewModules = new Map<string, URL>([
     ["/review-api.mjs", new URL("./review-api.mjs", import.meta.url)],
     ["/review-contract.mjs", new URL("./review-contract.mjs", import.meta.url)],
+    ["/review-diff.mjs", new URL("./review-diff.mjs", import.meta.url)],
     ["/review-ui.mjs", new URL("./review-ui.mjs", import.meta.url)],
     ["/review-view-model.mjs", new URL("./review-view-model.mjs", import.meta.url)],
     ["/review-view.mjs", new URL("./review-view.mjs", import.meta.url)],
@@ -105,7 +106,33 @@ const html = `<!doctype html>
       .finding { padding: 12px; border: 1px solid var(--border-color-default, #d1d9e0); border-radius: 8px; }
       .finding-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 5px; }
       .finding-evidence { display: block; margin: 10px 0; padding: 10px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 6px; background: var(--background-color-muted, #f6f8fa); font-family: var(--font-mono, monospace); font-size: 12px; }
-      .patch-context { max-height: 440px; overflow: auto; padding: 12px; border-radius: 6px; background: var(--background-color-muted, #f6f8fa); font-family: var(--font-mono, monospace); font-size: 12px; white-space: pre; }
+      .patch-context { max-height: 440px; overflow: auto; padding: 8px 0; border-radius: 6px; background: var(--background-color-muted, #f6f8fa); font-family: var(--font-mono, monospace); font-size: 12px; line-height: 1.55; white-space: pre; }
+      .patch-line { display: grid; grid-template-columns: 4.5em 4.5em max-content; min-width: max-content; }
+      .patch-line-number { padding: 0 10px; color: var(--text-color-muted, #656d76); text-align: right; user-select: none; }
+      .patch-code { display: block; min-width: 100%; padding: 0 12px; }
+      .patch-line-added { background: var(--true-color-green-muted, #dafbe1); }
+      .patch-line-removed { background: var(--true-color-red-muted, #ffebe9); }
+      .patch-line-hunk { color: var(--text-color-muted, #656d76); background: var(--background-color-default, #fff); }
+      .patch-marker { display: inline-block; width: 1ch; font-weight: 700; }
+      .patch-line-added .patch-marker { color: var(--true-color-green, #1a7f37); }
+      .patch-line-removed .patch-marker { color: var(--true-color-red, #cf222e); }
+      .syntax-comment { color: #6e7781; }
+      .syntax-string { color: #0a3069; }
+      .syntax-number { color: #0550ae; }
+      .syntax-keyword { color: #cf222e; }
+      .syntax-type { color: #8250df; }
+      .syntax-operator { color: #57606a; }
+      @media (prefers-color-scheme: dark) {
+        .patch-line-added { background: var(--true-color-green-muted, #0f2d1f); }
+        .patch-line-removed { background: var(--true-color-red-muted, #3d1618); }
+        .patch-line-hunk { background: var(--background-color-default, #0d1117); }
+        .syntax-comment { color: #8b949e; }
+        .syntax-string { color: #a5d6ff; }
+        .syntax-number { color: #79c0ff; }
+        .syntax-keyword { color: #ff7b72; }
+        .syntax-type { color: #d2a8ff; }
+        .syntax-operator { color: #c9d1d9; }
+      }
       .review-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
       .analysis-note { margin-top: 10px; font-size: 12px; }
       details { margin-top: 12px; }
