@@ -7,6 +7,46 @@ export interface ReviewApi {
     loadDiff(filePath: string): Promise<Result<DiffContext>>;
 }
 
+export interface ReviewSnippet {
+    readonly path: string;
+    readonly generatedOutputPath?: string;
+}
+
+export function reviewSnippetsForFiles(filePaths: readonly string[]): ReviewSnippet[] {
+    const availablePaths = new Set(filePaths);
+    const seenPaths = new Set<string>();
+    const snippets: ReviewSnippet[] = [];
+
+    for (const filePath of filePaths) {
+        if (seenPaths.has(filePath)) continue;
+
+        if (filePath.endsWith(".mjs")) {
+            const sourcePath = `${filePath.slice(0, -4)}.mts`;
+            if (availablePaths.has(sourcePath)) {
+                snippets.push({ path: sourcePath, generatedOutputPath: filePath });
+                seenPaths.add(sourcePath);
+                seenPaths.add(filePath);
+                continue;
+            }
+        }
+
+        if (filePath.endsWith(".mts")) {
+            const generatedOutputPath = `${filePath.slice(0, -4)}.mjs`;
+            if (availablePaths.has(generatedOutputPath)) {
+                snippets.push({ path: filePath, generatedOutputPath });
+                seenPaths.add(filePath);
+                seenPaths.add(generatedOutputPath);
+                continue;
+            }
+        }
+
+        snippets.push({ path: filePath });
+        seenPaths.add(filePath);
+    }
+
+    return snippets;
+}
+
 export type AnalysisStatus = "idle" | "analyzing" | "error";
 
 export type ReviewViewState =
@@ -21,10 +61,10 @@ export type ReviewViewState =
         readonly analysisStatus: AnalysisStatus;
         readonly analysisError: string | null;
         readonly currentChangeId: string | null;
+        readonly currentSnippetIndex: number;
         readonly diffContexts: Readonly<Record<string, DiffContext>>;
         readonly loadingDiffPaths: readonly string[];
         readonly diffErrors: Readonly<Record<string, string>>;
-        readonly expandedFilePaths: readonly string[];
     };
 
 type ReviewViewEvent =
@@ -41,7 +81,7 @@ type ReviewViewEvent =
     | { readonly type: "diff-load-start"; readonly filePath: string }
     | { readonly type: "diff-load-success"; readonly filePath: string; readonly diff: DiffContext }
     | { readonly type: "diff-load-error"; readonly filePath: string; readonly message: string }
-    | { readonly type: "patch-context-toggled"; readonly filePath: string };
+    | { readonly type: "snippet-selected"; readonly index: number };
 
 export interface ReviewViewModel {
     getState(): ReviewViewState;
@@ -52,7 +92,9 @@ export interface ReviewViewModel {
     previousChange(): void;
     nextChange(): void;
     selectChange(changeId: string): void;
-    togglePatchContext(filePath: string): void;
+    previousSnippet(): void;
+    nextSnippet(): void;
+    retrySnippet(): void;
 }
 
 export function reduceReviewViewState(state: ReviewViewState, event: ReviewViewEvent): ReviewViewState {
@@ -69,10 +111,10 @@ export function reduceReviewViewState(state: ReviewViewState, event: ReviewViewE
                 analysisStatus: "idle",
                 analysisError: null,
                 currentChangeId: null,
+                currentSnippetIndex: 0,
                 diffContexts: {},
                 loadingDiffPaths: [],
                 diffErrors: {},
-                expandedFilePaths: [],
             };
         case "load-error":
             return { kind: "error", message: event.message };
@@ -90,10 +132,10 @@ export function reduceReviewViewState(state: ReviewViewState, event: ReviewViewE
                 analysisStatus: "idle",
                 analysisError: null,
                 currentChangeId: null,
+                currentSnippetIndex: 0,
                 diffContexts: {},
                 loadingDiffPaths: [],
                 diffErrors: {},
-                expandedFilePaths: [],
             };
         case "refresh-error":
             return state.kind === "ready"
@@ -117,10 +159,10 @@ export function reduceReviewViewState(state: ReviewViewState, event: ReviewViewE
                 analysisStatus: "idle",
                 analysisError: null,
                 currentChangeId: exactMatch?.id ?? fallback?.id ?? null,
+                currentSnippetIndex: 0,
                 diffContexts: {},
                 loadingDiffPaths: [],
                 diffErrors: {},
-                expandedFilePaths: [],
             };
         }
         case "analysis-error":
@@ -132,8 +174,17 @@ export function reduceReviewViewState(state: ReviewViewState, event: ReviewViewE
         case "change-selected":
             return analysisState(state, (ready) =>
                 ready.analysis?.changes.some(({ id }) => id === event.changeId)
-                    ? { ...ready, currentChangeId: event.changeId }
+                    ? { ...ready, currentChangeId: event.changeId, currentSnippetIndex: 0 }
                     : ready);
+        case "snippet-selected":
+            return analysisState(state, (ready) => {
+                const currentChange = ready.analysis?.changes.find(({ id }) => id === ready.currentChangeId);
+                return currentChange && Number.isInteger(event.index)
+                    && event.index >= 0
+                    && event.index < reviewSnippetsForFiles(currentChange.filePaths).length
+                    ? { ...ready, currentSnippetIndex: event.index }
+                    : ready;
+            });
         case "diff-load-start":
             return analysisState(state, (ready) => ({
                 ...ready,
@@ -155,13 +206,6 @@ export function reduceReviewViewState(state: ReviewViewState, event: ReviewViewE
                 ...ready,
                 loadingDiffPaths: ready.loadingDiffPaths.filter((path) => path !== event.filePath),
                 diffErrors: { ...ready.diffErrors, [event.filePath]: event.message },
-            }));
-        case "patch-context-toggled":
-            return analysisState(state, (ready) => ({
-                ...ready,
-                expandedFilePaths: ready.expandedFilePaths.includes(event.filePath)
-                    ? ready.expandedFilePaths.filter((path) => path !== event.filePath)
-                    : [...ready.expandedFilePaths, event.filePath],
             }));
     }
 }
@@ -245,6 +289,7 @@ export function createReviewViewModel(api: ReviewApi): ReviewViewModel {
             dispatch(result.ok
                 ? { type: "analysis-success", analysis: result.value }
                 : { type: "analysis-error", message: result.error });
+            if (result.ok) loadCurrentSnippet();
         } catch (error) {
             if (analysisRequestVersion === reviewVersion) {
                 dispatch({ type: "analysis-error", message: errorMessage(error) });
@@ -270,22 +315,41 @@ export function createReviewViewModel(api: ReviewApi): ReviewViewModel {
         }
     };
 
+    const loadCurrentSnippet = (): void => {
+        if (state.kind !== "ready" || !state.analysis) return;
+        const { analysis, currentChangeId, currentSnippetIndex } = state;
+        const currentChange = analysis.changes.find(({ id }) => id === currentChangeId);
+        const filePath = currentChange
+            ? reviewSnippetsForFiles(currentChange.filePaths)[currentSnippetIndex]?.path
+            : undefined;
+        if (filePath) void loadDiff(filePath);
+    };
+
     const navigateChange = (offset: -1 | 1): void => {
         if (state.kind !== "ready" || !state.analysis) return;
         const currentIndex = changeIndex(state.analysis, state.currentChangeId);
         const next = state.analysis.changes[currentIndex + offset];
-        if (next) dispatch({ type: "change-selected", changeId: next.id });
+        if (next) {
+            dispatch({ type: "change-selected", changeId: next.id });
+            loadCurrentSnippet();
+        }
     };
 
     const selectChange = (changeId: string): void => {
+        if (state.kind !== "ready" || !state.analysis?.changes.some(({ id }) => id === changeId)) return;
         dispatch({ type: "change-selected", changeId });
+        loadCurrentSnippet();
     };
 
-    const togglePatchContext = (filePath: string): void => {
-        if (state.kind !== "ready") return;
-        const isExpanded = state.expandedFilePaths.includes(filePath);
-        dispatch({ type: "patch-context-toggled", filePath });
-        if (!isExpanded) void loadDiff(filePath);
+    const navigateSnippet = (offset: -1 | 1): void => {
+        if (state.kind !== "ready" || !state.analysis) return;
+        const { analysis, currentChangeId, currentSnippetIndex } = state;
+        const currentChange = analysis.changes.find(({ id }) => id === currentChangeId);
+        if (!currentChange) return;
+        const nextIndex = currentSnippetIndex + offset;
+        if (nextIndex < 0 || nextIndex >= reviewSnippetsForFiles(currentChange.filePaths).length) return;
+        dispatch({ type: "snippet-selected", index: nextIndex });
+        loadCurrentSnippet();
     };
 
     return {
@@ -297,6 +361,8 @@ export function createReviewViewModel(api: ReviewApi): ReviewViewModel {
         previousChange: () => navigateChange(-1),
         nextChange: () => navigateChange(1),
         selectChange,
-        togglePatchContext,
+        previousSnippet: () => navigateSnippet(-1),
+        nextSnippet: () => navigateSnippet(1),
+        retrySnippet: loadCurrentSnippet,
     };
 }

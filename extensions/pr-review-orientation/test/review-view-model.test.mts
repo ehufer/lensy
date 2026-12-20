@@ -192,49 +192,66 @@ test("preserves the current change when analysis is refreshed", async () => {
     assert.equal(state.currentChangeId, "medium-change");
 });
 
-test("expands file patch context on demand and reuses the loaded patch", async () => {
+test("loads one file patch at a time and navigates snippets automatically", async () => {
     const review = makeReview("Patch drill-down");
-    const diff: DiffContext = {
-        pullRequestUrl: review.url,
-        selectedFile: "src/routes.ts",
-        patch: "diff -- src/routes.ts\n+return true;",
-        filePatches: [{ path: "src/routes.ts", patch: "+return true;" }],
-        includedFiles: 1,
-        totalFiles: 1,
-        omittedFiles: 0,
-        truncated: false,
-        note: null,
+    const analysis = makeAnalysis();
+    const firstChange = analysis.changes[0];
+    if (!firstChange) throw new Error("Expected a prioritized change.");
+    const analysisWithSnippets: ReviewAnalysis = {
+        ...analysis,
+        changes: [
+            { ...firstChange, filePaths: ["src/routes.mjs", "src/routes.mts", "src/auth.ts"] },
+            ...analysis.changes.slice(1),
+        ],
     };
-    let loadCount = 0;
+    const loadedPaths: string[] = [];
     const api: ReviewApi = {
         load: async () => ({ ok: true, value: review }),
         refresh: async () => ({ ok: true, value: review }),
-        analyze: async () => ({ ok: true, value: makeAnalysis() }),
-        loadDiff: async () => {
-            loadCount += 1;
-            return { ok: true, value: diff };
+        analyze: async () => ({ ok: true, value: analysisWithSnippets }),
+        loadDiff: async (filePath): Promise<Result<DiffContext>> => {
+            loadedPaths.push(filePath);
+            return {
+                ok: true,
+                value: {
+                    pullRequestUrl: review.url,
+                    selectedFile: filePath,
+                    patch: `diff -- ${filePath}\n+changed line`,
+                    filePatches: [{ path: filePath, patch: "+changed line" }],
+                    includedFiles: 1,
+                    totalFiles: 1,
+                    omittedFiles: 0,
+                    truncated: false,
+                    note: null,
+                },
+            };
         },
     };
     const viewModel = createReviewViewModel(api);
     await viewModel.load();
-    viewModel.togglePatchContext("src/routes.ts");
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
     let state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
-    assert.deepEqual(state.loadingDiffPaths, ["src/routes.ts"]);
+    assert.equal(state.currentSnippetIndex, 0);
+    assert.deepEqual(loadedPaths, ["src/routes.mts"]);
+    assert.equal(state.diffContexts["src/routes.mts"]?.selectedFile, "src/routes.mts");
 
+    viewModel.nextSnippet();
     await new Promise<void>((resolve) => setImmediate(resolve));
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
-    assert.equal(state.diffContexts["src/routes.ts"], diff);
+    assert.equal(state.currentSnippetIndex, 1);
+    assert.deepEqual(loadedPaths, ["src/routes.mts", "src/auth.ts"]);
 
-    viewModel.togglePatchContext("src/routes.ts");
-    viewModel.togglePatchContext("src/routes.ts");
+    viewModel.previousSnippet();
+    viewModel.nextChange();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
-    assert.equal(loadCount, 1);
-    assert.deepEqual(state.expandedFilePaths, ["src/routes.ts"]);
+    assert.equal(state.currentSnippetIndex, 0);
+    assert.deepEqual(loadedPaths, ["src/routes.mts", "src/auth.ts", "src/session.ts"]);
 });

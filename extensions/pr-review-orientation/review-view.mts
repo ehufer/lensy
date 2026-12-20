@@ -1,5 +1,10 @@
 import type { ReviewAnalysis, ReviewBrief, ReviewChange, ReviewFile, ReviewPrompt } from "./review-contract.mjs";
-import type { ReviewViewModel, ReviewViewState } from "./review-view-model.mjs";
+import {
+    reviewSnippetsForFiles,
+    type ReviewSnippet,
+    type ReviewViewModel,
+    type ReviewViewState,
+} from "./review-view-model.mjs";
 
 function element<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -87,6 +92,16 @@ function fileLink(file: ReviewFile): HTMLAnchorElement {
     return link;
 }
 
+function fileForPath(filePath: string, review: ReviewBrief): ReviewFile {
+    return review.files.find(({ path }) => path === filePath) ?? {
+        path: filePath,
+        changeType: "CHANGED",
+        additions: 0,
+        deletions: 0,
+        diffUrl: `${review.url}/files`,
+    };
+}
+
 function renderFiles(files: readonly ReviewFile[]): HTMLElement {
     const details = element("details");
     details.append(element("summary", undefined, `All changed files (${formatCount(files.length)})`));
@@ -122,8 +137,8 @@ function makeButton(label: string, action: () => void, disabled = false): HTMLBu
 function renderPatchContext(
     filePath: string,
     state: Extract<ReviewViewState, { kind: "ready" }>,
-): HTMLElement | null {
-    if (!state.expandedFilePaths.includes(filePath)) return null;
+    viewModel: ReviewViewModel,
+): HTMLElement {
     const panel = element("div", "patch-panel");
     if (state.loadingDiffPaths.includes(filePath)) {
         panel.append(element("p", "muted", "Loading patch context…"));
@@ -132,6 +147,7 @@ function renderPatchContext(
     const error = state.diffErrors[filePath];
     if (error) {
         panel.append(element("p", "error", error));
+        panel.append(makeButton("Retry excerpt", () => viewModel.retrySnippet()));
         return panel;
     }
     const diff = state.diffContexts[filePath];
@@ -157,34 +173,27 @@ function renderFinding(
     card.append(
         heading,
         element("p", undefined, finding.explanation),
-        fileLink(state.review.files.find(({ path }) => path === finding.filePath) ?? {
-            path: finding.filePath,
-            changeType: "CHANGED",
-            additions: 0,
-            deletions: 0,
-            diffUrl: `${state.review.url}/files`,
-        }),
+        fileLink(fileForPath(finding.filePath, state.review)),
         element("pre", "finding-evidence", finding.evidence),
     );
     return card;
 }
 
 function renderChangeFile(
-    filePath: string,
+    snippet: ReviewSnippet,
     state: Extract<ReviewViewState, { kind: "ready" }>,
     viewModel: ReviewViewModel,
 ): HTMLElement {
-    const node = element("div", "change-file");
-    const file = state.review.files.find(({ path }) => path === filePath);
-    if (file) node.append(fileLink(file));
-    else node.append(element("span", "change-path", filePath));
-    const expanded = state.expandedFilePaths.includes(filePath);
-    node.append(makeButton(
-        expanded ? "Hide patch" : "Inspect patch",
-        () => viewModel.togglePatchContext(filePath),
-    ));
-    const patchPanel = renderPatchContext(filePath, state);
-    if (patchPanel) node.append(patchPanel);
+    const node = element("div", "review-snippet");
+    const heading = element("div", "snippet-heading");
+    heading.append(fileLink(fileForPath(snippet.path, state.review)));
+    if (snippet.generatedOutputPath) {
+        heading.append(
+            element("span", "muted", "Generated output:"),
+            fileLink(fileForPath(snippet.generatedOutputPath, state.review)),
+        );
+    }
+    node.append(heading, renderPatchContext(snippet.path, state, viewModel));
     return node;
 }
 
@@ -203,11 +212,23 @@ function renderChange(
     );
     node.append(header, element("h3", undefined, change.title), element("p", "review-summary", change.summary));
 
-    const paths = element("div", "change-paths");
-    for (const path of change.filePaths) {
-        paths.append(renderChangeFile(path, state, viewModel));
+    const snippets = reviewSnippetsForFiles(change.filePaths);
+    const snippetCount = snippets.length;
+    if (snippetCount > 0) {
+        const snippetIndex = Math.min(state.currentSnippetIndex, snippetCount - 1);
+        const snippetNavigation = element("nav", "snippet-nav");
+        snippetNavigation.setAttribute("aria-label", "Changed-file snippets");
+        snippetNavigation.append(
+            makeButton("Previous snippet", () => viewModel.previousSnippet(), snippetIndex <= 0),
+            element("div", "change-count", `Snippet ${snippetIndex + 1} of ${snippetCount}`),
+            makeButton("Next snippet", () => viewModel.nextSnippet(), snippetIndex >= snippetCount - 1),
+        );
+        node.append(snippetNavigation);
+        const snippet = snippets[snippetIndex];
+        if (snippet) node.append(renderChangeFile(snippet, state, viewModel));
+    } else {
+        node.append(element("p", "empty", "No changed-file snippets were associated with this change."));
     }
-    node.append(paths);
 
     if (change.implications.length > 0) {
         node.append(element("h4", undefined, "Implications"));
@@ -235,7 +256,7 @@ function renderReviewQueue(
     node.append(element(
         "p",
         "muted",
-        "Copilot automatically reviews fetched patches after the pull request loads and after each refresh. Findings appear only when their cited changed lines match the patch.",
+        "Review one focused change at a time. Its changed-file excerpt loads automatically; open the file link for the full diff.",
     ));
 
     if (state.analysis) {

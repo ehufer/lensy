@@ -69,11 +69,12 @@ const html = `<!doctype html>
       .priority-high { color: var(--true-color-red, #cf222e); background: var(--true-color-red-muted, #ffebe9); }
       .priority-medium { color: var(--true-color-orange, #9a6700); background: var(--background-color-muted, #fff8c5); }
       .priority-low { color: var(--text-color-muted, #656d76); background: var(--background-color-muted, #f6f8fa); }
-      .change-paths, .implications, .findings { display: grid; gap: 10px; }
-      .change-paths { display: flex; flex-wrap: wrap; margin: 12px 0; }
+      .implications, .findings { display: grid; gap: 10px; }
       .change-path { font-family: var(--font-mono, monospace); font-size: 12px; }
-      .change-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--border-color-default, #d1d9e0); border-radius: 7px; }
-      .patch-panel { flex-basis: 100%; min-width: 0; }
+      .snippet-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; }
+      .review-snippet { min-width: 0; padding: 12px; border: 1px solid var(--border-color-default, #d1d9e0); border-radius: 8px; }
+      .snippet-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
+      .patch-panel { min-width: 0; }
       .finding { padding: 12px; border: 1px solid var(--border-color-default, #d1d9e0); border-radius: 8px; }
       .finding-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 5px; }
       .finding-evidence { display: block; margin: 10px 0; padding: 10px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 6px; background: var(--background-color-muted, #f6f8fa); font-family: var(--font-mono, monospace); font-size: 12px; }
@@ -82,7 +83,7 @@ const html = `<!doctype html>
       .analysis-note { margin-top: 10px; font-size: 12px; }
       details { margin-top: 12px; }
       details > summary { cursor: pointer; color: var(--text-color-muted, #656d76); }
-      @media (max-width: 560px) { body { padding: 16px; } header { align-items: flex-start; } .file { align-items: flex-start; flex-direction: column; gap: 4px; } .change-nav { align-items: stretch; } }
+      @media (max-width: 560px) { body { padding: 16px; } header { align-items: flex-start; } .file { align-items: flex-start; flex-direction: column; gap: 4px; } .change-nav, .snippet-nav, .snippet-heading { align-items: stretch; } .snippet-heading { flex-direction: column; } }
     </style>
   </head>
   <body>
