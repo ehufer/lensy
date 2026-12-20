@@ -128,7 +128,7 @@ function renderFinding(finding, state) {
     return card;
 }
 function renderChangeFile(snippet, state, viewModel) {
-    const node = element("div", "review-snippet");
+    const node = document.createDocumentFragment();
     const heading = element("div", "snippet-heading");
     heading.append(fileLink(fileForPath(snippet.path, state.review)));
     if (snippet.generatedOutputPath) {

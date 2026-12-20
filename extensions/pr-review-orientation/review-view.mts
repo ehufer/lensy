@@ -183,8 +183,8 @@ function renderChangeFile(
     snippet: ReviewSnippet,
     state: Extract<ReviewViewState, { kind: "ready" }>,
     viewModel: ReviewViewModel,
-): HTMLElement {
-    const node = element("div", "review-snippet");
+): DocumentFragment {
+    const node = document.createDocumentFragment();
     const heading = element("div", "snippet-heading");
     heading.append(fileLink(fileForPath(snippet.path, state.review)));
     if (snippet.generatedOutputPath) {
