@@ -1,4 +1,5 @@
 import { reviewStepsForAnalysis, } from "./review-view-model.mjs";
+import { highlightCode, parseUnifiedDiff } from "./review-diff.mjs";
 function element(tag, className, text) {
     const node = document.createElement(tag);
     if (className)
@@ -114,7 +115,29 @@ function renderPatchContext(filePath, state, viewModel) {
     if (patch) {
         if (diff?.note)
             panel.append(element("p", "analysis-note", diff.note));
-        panel.append(element("pre", "patch-context", patch));
+        const pre = element("pre", "patch-context");
+        pre.setAttribute("aria-label", `Unified diff for ${filePath}`);
+        for (const line of parseUnifiedDiff(patch)) {
+            const row = element("span", `patch-line patch-line-${line.kind}`);
+            const oldNumber = element("span", "patch-line-number", line.oldLineNumber?.toString() ?? "");
+            const newNumber = element("span", "patch-line-number", line.newLineNumber?.toString() ?? "");
+            oldNumber.setAttribute("aria-hidden", "true");
+            newNumber.setAttribute("aria-hidden", "true");
+            const code = element("span", "patch-code");
+            if (line.marker)
+                code.append(element("span", "patch-marker", line.marker));
+            if (line.kind === "added" || line.kind === "removed" || line.kind === "context") {
+                for (const token of highlightCode(line.text, filePath)) {
+                    code.append(element("span", token.kind === "plain" ? "" : `syntax-${token.kind}`, token.text));
+                }
+            }
+            else {
+                code.append(document.createTextNode(line.text));
+            }
+            row.append(oldNumber, newNumber, code);
+            pre.append(row);
+        }
+        panel.append(pre);
     }
     else
         panel.append(element("p", "empty", diff?.note ?? "No text patch is available for this file."));
