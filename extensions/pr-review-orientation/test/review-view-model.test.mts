@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReviewBrief } from "../review-model.mjs";
-import type { Result, ReviewBrief } from "../review-contract.mjs";
+import type { DiffContext, Result, ReviewAnalysis, ReviewBrief } from "../review-contract.mjs";
 import {
     createReviewViewModel,
     reduceReviewViewState,
@@ -21,14 +21,52 @@ function makeReview(title: string): ReviewBrief {
     return result.value;
 }
 
+function makeAnalysis(): ReviewAnalysis {
+    return {
+        summary: "The patch changes request authorization and persistence.",
+        changes: [
+            {
+                id: "high-change",
+                priority: "high",
+                title: "Enforce authorization before loading records",
+                summary: "The request path now checks the caller before retrieving stored data.",
+                filePaths: ["src/routes.ts"],
+                implications: ["Unauthorized callers should no longer reach record data."],
+                findings: [],
+            },
+            {
+                id: "medium-change",
+                priority: "medium",
+                title: "Persist updated session state",
+                summary: "Session state now survives process restarts.",
+                filePaths: ["src/session.ts"],
+                implications: ["Existing session files may need to remain compatible."],
+                findings: [],
+            },
+            {
+                id: "low-change",
+                priority: "low",
+                title: "Update response labels",
+                summary: "Response text now uses a more descriptive label.",
+                filePaths: ["src/labels.ts"],
+                implications: [],
+                findings: [],
+            },
+        ],
+        coverage: {
+            includedFiles: 3,
+            totalFiles: 3,
+            omittedFiles: 0,
+            truncated: false,
+            note: null,
+        },
+        verificationNote: null,
+    };
+}
+
 test("keeps the existing model visible when refresh fails", () => {
     const review = makeReview("Current title");
-    const ready: ReviewViewState = {
-        kind: "ready",
-        review,
-        refreshing: false,
-        refreshError: null,
-    };
+    const ready = reduceReviewViewState({ kind: "loading" }, { type: "load-success", review });
     const refreshing = reduceReviewViewState(ready, { type: "refresh-start" });
     const failed = reduceReviewViewState(refreshing, {
         type: "refresh-error",
@@ -47,6 +85,8 @@ test("ignores an older response after a newer view-model request", async () => {
     const api: ReviewApi = {
         load: () => new Promise((resolve) => { resolveLoad = resolve; }),
         refresh: () => new Promise((resolve) => { resolveRefresh = resolve; }),
+        analyze: async () => ({ ok: false, error: "Not used in this test." }),
+        loadDiff: async () => ({ ok: false, error: "Not used in this test." }),
     };
     const viewModel = createReviewViewModel(api);
     const loadTask = viewModel.load();
@@ -62,4 +102,114 @@ test("ignores an older response after a newer view-model request", async () => {
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
     assert.equal(state.review.title, "Fresh response");
+});
+
+test("moves through the prioritized queue in both directions and keeps its order", async () => {
+    const review = makeReview("Prioritized review");
+    const orderedAnalysis = makeAnalysis();
+    const api: ReviewApi = {
+        load: async () => ({ ok: true, value: review }),
+        refresh: async () => ({ ok: true, value: review }),
+        analyze: async () => ({ ok: true, value: orderedAnalysis }),
+        loadDiff: async (): Promise<Result<DiffContext>> => ({ ok: false, error: "No patch requested." }),
+    };
+    const viewModel = createReviewViewModel(api);
+    await viewModel.load();
+    await viewModel.analyze();
+
+    let state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.currentChangeId, "high-change");
+    assert.deepEqual(state.analysis?.changes.map(({ id }) => id), [
+        "high-change",
+        "medium-change",
+        "low-change",
+    ]);
+
+    viewModel.nextChange();
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.currentChangeId, "medium-change");
+
+    viewModel.previousChange();
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.currentChangeId, "high-change");
+
+    viewModel.previousChange();
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.currentChangeId, "high-change");
+});
+
+test("preserves the current change when analysis is refreshed", async () => {
+    const review = makeReview("Preserve review position");
+    const analysis = makeAnalysis();
+    const api: ReviewApi = {
+        load: async () => ({ ok: true, value: review }),
+        refresh: async () => ({ ok: true, value: review }),
+        analyze: async () => ({ ok: true, value: analysis }),
+        loadDiff: async () => ({ ok: false, error: "Not used in this test." }),
+    };
+    const viewModel = createReviewViewModel(api);
+    await viewModel.load();
+    await viewModel.analyze();
+    viewModel.nextChange();
+    await viewModel.analyze();
+
+    const state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.currentChangeId, "medium-change");
+});
+
+test("expands file patch context on demand and reuses the loaded patch", async () => {
+    const review = makeReview("Patch drill-down");
+    const diff: DiffContext = {
+        pullRequestUrl: review.url,
+        selectedFile: "src/routes.ts",
+        patch: "diff -- src/routes.ts\n+return true;",
+        filePatches: [{ path: "src/routes.ts", patch: "+return true;" }],
+        includedFiles: 1,
+        totalFiles: 1,
+        omittedFiles: 0,
+        truncated: false,
+        note: null,
+    };
+    let loadCount = 0;
+    const api: ReviewApi = {
+        load: async () => ({ ok: true, value: review }),
+        refresh: async () => ({ ok: true, value: review }),
+        analyze: async () => ({ ok: true, value: makeAnalysis() }),
+        loadDiff: async () => {
+            loadCount += 1;
+            return { ok: true, value: diff };
+        },
+    };
+    const viewModel = createReviewViewModel(api);
+    await viewModel.load();
+    viewModel.togglePatchContext("src/routes.ts");
+
+    let state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.deepEqual(state.loadingDiffPaths, ["src/routes.ts"]);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.diffContexts["src/routes.ts"], diff);
+
+    viewModel.togglePatchContext("src/routes.ts");
+    viewModel.togglePatchContext("src/routes.ts");
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(loadCount, 1);
+    assert.deepEqual(state.expandedFilePaths, ["src/routes.ts"]);
 });

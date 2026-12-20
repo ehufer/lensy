@@ -1,4 +1,4 @@
-import type { ReviewBrief, ReviewCue, ReviewFile } from "./review-contract.mjs";
+import type { ReviewAnalysis, ReviewBrief, ReviewChange, ReviewFile, ReviewPrompt } from "./review-contract.mjs";
 import type { ReviewViewModel, ReviewViewState } from "./review-view-model.mjs";
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -28,12 +28,18 @@ function makeStat(label: string, value: string, color = ""): HTMLElement {
     return node;
 }
 
-function renderCues(cues: readonly ReviewCue[]): HTMLElement {
-    const node = section("Review cues");
-    node.append(element("p", "muted", "Path- and size-based prompts for human review, not findings of defects."));
+function renderReviewPrompts(cues: readonly ReviewPrompt[]): HTMLElement {
+    const details = element("details");
+    const summary = element("summary", undefined, "Review prompts (heuristic only)");
+    details.append(summary);
+    details.append(element(
+        "p",
+        "muted analysis-note",
+        "These prompts come from changed paths and overall size. They are not code findings and are not included in the Copilot evidence-backed findings.",
+    ));
     if (cues.length === 0) {
-        node.append(element("p", "empty", "No path-based review cues flagged."));
-        return node;
+        details.append(element("p", "empty", "No heuristic prompts were flagged."));
+        return details;
     }
 
     const list = element("ul", "cue-list");
@@ -42,72 +48,276 @@ function renderCues(cues: readonly ReviewCue[]): HTMLElement {
         item.append(element("strong", undefined, cue.title), element("span", undefined, cue.detail));
         list.append(item);
     }
-    node.append(list);
-    return node;
+    details.append(list);
+    return details;
 }
 
 function renderChangeMap(review: ReviewBrief): HTMLElement {
-    const node = section("Change map");
+    const details = element("details");
+    details.append(element("summary", undefined, "Directory change map"));
     if (review.changeMap.length === 0) {
-        node.append(element("p", "empty", "No changed files were returned."));
-        return node;
+        details.append(element("p", "empty", "No changed files were returned."));
+        return details;
     }
 
     const grid = element("div", "change-map");
     for (const group of review.changeMap) {
         const card = element("div", "map-group");
-        const fileCount = `${group.files} file${group.files === 1 ? "" : "s"}`;
+        const counts = element("div", "file-stats");
+        counts.append(
+            element("span", "added", `+${formatCount(group.additions)}`),
+            element("span", "removed", `−${formatCount(group.deletions)}`),
+        );
         card.append(
             element("strong", undefined, group.name),
-            element("div", "muted", fileCount),
-            element("div", "file-stats"),
+            element("div", "muted", `${group.files} file${group.files === 1 ? "" : "s"}`),
+            counts,
         );
-        const counts = card.lastElementChild;
-        if (counts) {
-            counts.append(
-                element("span", "added", `+${formatCount(group.additions)}`),
-                element("span", "removed", `−${formatCount(group.deletions)}`),
-            );
-        }
         grid.append(card);
     }
-    node.append(grid);
-    return node;
+    details.append(grid);
+    return details;
+}
+
+function fileLink(file: ReviewFile): HTMLAnchorElement {
+    const link = element("a", "change-path", file.path);
+    link.href = file.diffUrl;
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    return link;
 }
 
 function renderFiles(files: readonly ReviewFile[]): HTMLElement {
-    const node = section("Changed files");
+    const details = element("details");
+    details.append(element("summary", undefined, `All changed files (${formatCount(files.length)})`));
     if (files.length === 0) {
-        node.append(element("p", "empty", "No changed files were returned."));
-        return node;
+        details.append(element("p", "empty", "No changed files were returned."));
+        return details;
     }
 
     const list = element("div", "file-list");
     for (const file of files) {
         const row = element("div", "file");
-        const link = element("a", "", file.path);
-        link.href = file.diffUrl;
-        link.target = "_blank";
-        link.rel = "noreferrer";
         const counts = element("span", "file-stats");
         counts.append(
             element("span", "muted", file.changeType),
             element("span", "added", `+${formatCount(file.additions)}`),
             element("span", "removed", `−${formatCount(file.deletions)}`),
         );
-        row.append(link, counts);
+        row.append(fileLink(file), counts);
         list.append(row);
     }
-    node.append(list);
+    details.append(list);
+    return details;
+}
+
+function makeButton(label: string, action: () => void, disabled = false): HTMLButtonElement {
+    const button = element("button", "", label);
+    button.type = "button";
+    button.disabled = disabled;
+    button.addEventListener("click", action);
+    return button;
+}
+
+function renderPatchContext(
+    filePath: string,
+    state: Extract<ReviewViewState, { kind: "ready" }>,
+): HTMLElement | null {
+    if (!state.expandedFilePaths.includes(filePath)) return null;
+    const panel = element("div", "patch-panel");
+    if (state.loadingDiffPaths.includes(filePath)) {
+        panel.append(element("p", "muted", "Loading patch context…"));
+        return panel;
+    }
+    const error = state.diffErrors[filePath];
+    if (error) {
+        panel.append(element("p", "error", error));
+        return panel;
+    }
+    const diff = state.diffContexts[filePath];
+    const patch = diff?.filePatches.find(({ path }) => path === filePath)?.patch;
+    if (patch) {
+        if (diff?.note) panel.append(element("p", "analysis-note", diff.note));
+        panel.append(element("pre", "patch-context", patch));
+    }
+    else panel.append(element("p", "empty", diff?.note ?? "No text patch is available for this file."));
+    return panel;
+}
+
+function renderFinding(
+    finding: ReviewAnalysis["changes"][number]["findings"][number],
+    state: Extract<ReviewViewState, { kind: "ready" }>,
+): HTMLElement {
+    const card = element("article", "finding");
+    const heading = element("div", "finding-heading");
+    heading.append(
+        element("span", `priority priority-${finding.severity}`, finding.severity),
+        element("strong", undefined, finding.title),
+    );
+    card.append(
+        heading,
+        element("p", undefined, finding.explanation),
+        fileLink(state.review.files.find(({ path }) => path === finding.filePath) ?? {
+            path: finding.filePath,
+            changeType: "CHANGED",
+            additions: 0,
+            deletions: 0,
+            diffUrl: `${state.review.url}/files`,
+        }),
+        element("pre", "finding-evidence", finding.evidence),
+    );
+    return card;
+}
+
+function renderChangeFile(
+    filePath: string,
+    state: Extract<ReviewViewState, { kind: "ready" }>,
+    viewModel: ReviewViewModel,
+): HTMLElement {
+    const node = element("div", "change-file");
+    const file = state.review.files.find(({ path }) => path === filePath);
+    if (file) node.append(fileLink(file));
+    else node.append(element("span", "change-path", filePath));
+    const expanded = state.expandedFilePaths.includes(filePath);
+    node.append(makeButton(
+        expanded ? "Hide patch" : "Inspect patch",
+        () => viewModel.togglePatchContext(filePath),
+    ));
+    const patchPanel = renderPatchContext(filePath, state);
+    if (patchPanel) node.append(patchPanel);
     return node;
 }
 
-function renderReview(review: ReviewBrief, refreshing: boolean, refreshError: string | null, refresh: () => void): HTMLElement {
+function renderChange(
+    change: ReviewChange,
+    index: number,
+    analysis: ReviewAnalysis,
+    state: Extract<ReviewViewState, { kind: "ready" }>,
+    viewModel: ReviewViewModel,
+): HTMLElement {
+    const node = section("Prioritized change");
+    const header = element("div", "change-heading");
+    header.append(
+        element("span", `priority priority-${change.priority}`, `${change.priority} priority`),
+        element("span", "muted", `Change ${index + 1} of ${analysis.changes.length}`),
+    );
+    node.append(header, element("h3", undefined, change.title), element("p", "review-summary", change.summary));
+
+    const paths = element("div", "change-paths");
+    for (const path of change.filePaths) {
+        paths.append(renderChangeFile(path, state, viewModel));
+    }
+    node.append(paths);
+
+    if (change.implications.length > 0) {
+        node.append(element("h4", undefined, "Implications"));
+        const list = element("ul", "implications");
+        for (const implication of change.implications) list.append(element("li", undefined, implication));
+        node.append(list);
+    }
+
+    node.append(element("h4", undefined, "Patch-backed findings"));
+    if (change.findings.length > 0) {
+        const findings = element("div", "findings");
+        for (const finding of change.findings) findings.append(renderFinding(finding, state));
+        node.append(findings);
+    } else {
+        node.append(element("p", "empty", "No evidence-verified finding was returned. Review the implications and patch context; this is not a guarantee that the change is defect-free."));
+    }
+    return node;
+}
+
+function renderReviewQueue(
+    state: Extract<ReviewViewState, { kind: "ready" }>,
+    viewModel: ReviewViewModel,
+): HTMLElement {
+    const node = section("Review changes");
+    node.append(element(
+        "p",
+        "muted",
+        "Copilot reviews fetched patches on demand. Findings appear only when their cited changed lines match the patch.",
+    ));
+
+    if (state.analysis) {
+        node.append(element("p", "review-summary", state.analysis.summary));
+        if (state.analysis.coverage.note) {
+            node.append(element("p", "analysis-note", state.analysis.coverage.note));
+        }
+        if (state.analysis.coverage.omittedFiles > 0 || state.analysis.coverage.truncated) {
+            const coverage = `${state.analysis.coverage.includedFiles} of ${state.analysis.coverage.totalFiles} text patches included`;
+            node.append(element("p", "analysis-note", `${coverage}${state.analysis.coverage.truncated ? " · patch output truncated" : ""}`));
+        }
+        if (state.analysis.verificationNote) {
+            node.append(element("p", "analysis-note", state.analysis.verificationNote));
+        }
+
+        const changes = state.analysis.changes;
+        if (changes.length === 0) {
+            node.append(element("p", "empty", "Copilot identified no distinct patch-backed changes in the fetched diff. Check the patch coverage before drawing conclusions."));
+        } else {
+            const selectedIndex = changes.findIndex(({ id }) => id === state.currentChangeId);
+            const index = selectedIndex < 0 ? 0 : selectedIndex;
+            const current = changes[index >= 0 ? index : 0];
+            const navigation = element("nav", "change-nav");
+            navigation.setAttribute("aria-label", "Prioritized review changes");
+            navigation.append(
+                makeButton("Previous change", () => viewModel.previousChange(), index <= 0),
+                element("div", "change-count", `Change ${Math.max(index, 0) + 1} of ${changes.length}`),
+                makeButton("Next change", () => viewModel.nextChange(), index < 0 || index >= changes.length - 1),
+            );
+            node.append(navigation);
+
+            const jump = element("div", "change-jump");
+            jump.append(element("label", "muted", "Jump to a prioritized change"));
+            const select = element("select");
+            select.setAttribute("aria-label", "Jump to a prioritized change");
+            for (const change of changes) {
+                const option = element("option", "", `${change.priority.toUpperCase()} · ${change.title}`);
+                option.value = change.id;
+                option.selected = change.id === current?.id;
+                select.append(option);
+            }
+            select.addEventListener("change", () => viewModel.selectChange(select.value));
+            jump.append(select);
+            node.append(jump);
+
+            if (current) node.append(renderChange(current, Math.max(index, 0), state.analysis, state, viewModel));
+        }
+    } else {
+        node.append(element(
+            "p",
+            "muted",
+            "Run a focused Copilot analysis to get an impact-ordered review queue, implications, and findings tied to changed-line evidence.",
+        ));
+    }
+
+    if (state.analysisStatus === "analyzing") {
+        node.append(element("p", "muted analysis-note", "Analyzing the fetched patch with Copilot…"));
+    }
+    if (state.analysisError) node.append(element("p", "error", state.analysisError));
+    node.append(makeButton(
+        state.analysis ? "Reanalyze patches" : "Analyze with Copilot",
+        () => { void viewModel.analyze(); },
+        state.analysisStatus === "analyzing",
+    ));
+    node.append(element(
+        "p",
+        "muted analysis-note",
+        "This starts a focused, one-turn Copilot analysis in this conversation. The PR description and patch are treated as untrusted data; the current conversation's Copilot tool policy still applies.",
+    ));
+    return node;
+}
+
+function renderReview(
+    state: Extract<ReviewViewState, { kind: "ready" }>,
+    viewModel: ReviewViewModel,
+): HTMLElement {
+    const { review } = state;
     const root = element("main");
     const header = element("header");
     const heading = element("div");
     heading.append(
-        element("div", "eyebrow", "PULL REQUEST REVIEW"),
+        element("div", "eyebrow", "INTERACTIVE PULL REQUEST REVIEW"),
         element("h1", undefined, review.title),
     );
     const meta = element("div", "meta");
@@ -121,69 +331,58 @@ function renderReview(review: ReviewBrief, refreshing: boolean, refreshError: st
     );
     heading.append(meta);
 
-    const refreshButton = element("button", "", refreshing ? "Refreshing…" : "Refresh");
-    refreshButton.type = "button";
-    refreshButton.disabled = refreshing;
-    refreshButton.addEventListener("click", refresh);
+    const refreshButton = makeButton(state.refreshing ? "Refreshing…" : "Refresh", () => {
+        void viewModel.refresh();
+    }, state.refreshing);
     header.append(heading, refreshButton);
     root.append(header);
 
-    const overview = section("At a glance");
     const stats = element("div", "stats");
     stats.append(
         makeStat("Files changed", formatCount(review.changedFiles)),
         makeStat("Additions", `+${formatCount(review.additions)}`, "added"),
         makeStat("Deletions", `−${formatCount(review.deletions)}`, "removed"),
     );
-    overview.append(stats);
-    root.append(overview);
+    root.append(stats, renderReviewQueue(state, viewModel));
 
-    const description = section("Pull request description");
+    const metadata = element("section", "secondary-context");
+    metadata.append(
+        renderChangeMap(review),
+        renderFiles(review.files),
+        renderReviewPrompts(review.heuristicReviewPrompts),
+    );
+    const description = element("details");
+    description.append(element("summary", undefined, "Pull request description"));
     description.append(element(
         "p",
         review.description ? "description" : "empty",
         review.description || "No description was provided.",
     ));
-    root.append(description);
+    metadata.append(description);
+    root.append(metadata);
 
-    root.append(renderCues(review.reviewCues), renderChangeMap(review), renderFiles(review.files));
-    const diffSection = section("Diff analysis");
-    diffSection.append(element(
-        "p",
-        "muted",
-        "Ask Copilot to analyze a changed file or the full pull request diff when you want deeper context. Patch retrieval happens on demand.",
-    ));
-    root.append(diffSection);
-
-    if (refreshError) root.append(element("p", "refresh-error", `Refresh failed: ${refreshError}`));
+    if (state.refreshError) root.append(element("p", "refresh-error", `Refresh failed: ${state.refreshError}`));
     return root;
 }
 
-function renderState(state: ReviewViewState, refresh: () => void): HTMLElement {
-    if (state.kind === "ready") {
-        return renderReview(state.review, state.refreshing, state.refreshError, refresh);
-    }
+function renderState(state: ReviewViewState, viewModel: ReviewViewModel): HTMLElement {
+    if (state.kind === "ready") return renderReview(state, viewModel);
 
     const root = element("main");
     root.append(
-        element("div", "eyebrow", "PULL REQUEST REVIEW"),
+        element("div", "eyebrow", "INTERACTIVE PULL REQUEST REVIEW"),
         element("h1", undefined, state.kind === "loading" ? "Loading pull request…" : "Pull request unavailable"),
     );
     if (state.kind === "error") {
         root.append(element("div", "error", state.message));
-        const refreshButton = element("button", "", "Retry");
-        refreshButton.type = "button";
-        refreshButton.addEventListener("click", refresh);
-        root.append(refreshButton);
+        root.append(makeButton("Retry", () => { void viewModel.refresh(); }));
     }
     return root;
 }
 
 export function mountReviewView(root: HTMLElement, viewModel: ReviewViewModel): () => void {
     const unsubscribe = viewModel.subscribe((state) => {
-        root.replaceChildren(renderState(state, () => {
-            void viewModel.refresh();
-        }));
+        root.replaceChildren(renderState(state, viewModel));
     });
     void viewModel.load();
     return unsubscribe;

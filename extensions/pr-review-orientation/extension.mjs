@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { CanvasError, createCanvas, joinSession, } from "@microsoft/copilot-sdk/extension";
 import manifest from "./extension.json" with { type: "json" };
 import { createGitHubRepository } from "./github-repository.mjs";
+import { buildReviewAnalysisPrompt, createReviewAnalysisResponseSchema, } from "./review-analysis.mjs";
 import { parsePullRequestTarget, } from "./review-contract.mjs";
 const instances = new Map();
 const viewModules = new Map([
@@ -17,7 +18,7 @@ const html = `<!doctype html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PR Review Orientation</title>
+    <title>Interactive PR Review</title>
     <style>
       :root { --status-bar-color: var(--background-color-default, #fff); }
       * { box-sizing: border-box; }
@@ -61,7 +62,27 @@ const html = `<!doctype html>
       .removed { color: var(--true-color-red, #cf222e); }
       .error, .refresh-error { padding: 14px; border: 1px solid var(--true-color-red-muted, #ffebe9); border-radius: 8px; background: var(--true-color-red-muted, #ffebe9); }
       .empty { color: var(--text-color-muted, #656d76); }
-      @media (max-width: 560px) { body { padding: 16px; } header { align-items: flex-start; } .file { align-items: flex-start; flex-direction: column; gap: 4px; } }
+      .review-summary { font-size: 15px; line-height: 1.55; }
+      .change-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0; }
+      .change-count { text-align: center; font-variant-numeric: tabular-nums; }
+      .priority { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+      .priority-high { color: var(--true-color-red, #cf222e); background: var(--true-color-red-muted, #ffebe9); }
+      .priority-medium { color: var(--true-color-orange, #9a6700); background: var(--background-color-muted, #fff8c5); }
+      .priority-low { color: var(--text-color-muted, #656d76); background: var(--background-color-muted, #f6f8fa); }
+      .change-paths, .implications, .findings { display: grid; gap: 10px; }
+      .change-paths { display: flex; flex-wrap: wrap; margin: 12px 0; }
+      .change-path { font-family: var(--font-mono, monospace); font-size: 12px; }
+      .change-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--border-color-default, #d1d9e0); border-radius: 7px; }
+      .patch-panel { flex-basis: 100%; min-width: 0; }
+      .finding { padding: 12px; border: 1px solid var(--border-color-default, #d1d9e0); border-radius: 8px; }
+      .finding-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 5px; }
+      .finding-evidence { display: block; margin: 10px 0; padding: 10px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 6px; background: var(--background-color-muted, #f6f8fa); font-family: var(--font-mono, monospace); font-size: 12px; }
+      .patch-context { max-height: 440px; overflow: auto; padding: 12px; border-radius: 6px; background: var(--background-color-muted, #f6f8fa); font-family: var(--font-mono, monospace); font-size: 12px; white-space: pre; }
+      .review-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+      .analysis-note { margin-top: 10px; font-size: 12px; }
+      details { margin-top: 12px; }
+      details > summary { cursor: pointer; color: var(--text-color-muted, #656d76); }
+      @media (max-width: 560px) { body { padding: 16px; } header { align-items: flex-start; } .file { align-items: flex-start; flex-direction: column; gap: 4px; } .change-nav { align-items: stretch; } }
     </style>
   </head>
   <body>
@@ -116,10 +137,60 @@ async function refreshInstance(instance) {
         instance.error = undefined;
     }
     else {
-        instance.review = undefined;
         instance.error = result.error;
     }
     return result;
+}
+async function analyzeInstance(instance) {
+    if (instance.analysisPromise)
+        return instance.analysisPromise;
+    const review = instance.review;
+    const copilotSession = instance.copilotSession;
+    if (!review) {
+        return { ok: false, error: instance.error ?? "Pull request data is not available." };
+    }
+    if (!copilotSession) {
+        return { ok: false, error: "The active Copilot session is not available for review analysis." };
+    }
+    const analysisPromise = (async () => {
+        const diffResult = await createGitHubRepository(instance.workingDirectory).loadDiff(review, undefined);
+        if (!diffResult.ok)
+            return diffResult;
+        if (diffResult.value.filePatches.length === 0) {
+            return {
+                ok: false,
+                error: diffResult.value.note ?? "GitHub did not provide text patches to analyze.",
+            };
+        }
+        try {
+            const analysis = await copilotSession.sendAndWait({
+                prompt: buildReviewAnalysisPrompt(review, diffResult.value),
+                displayPrompt: "Analyze pull request patches for the review canvas",
+                maxToolTurns: 1,
+            }, createReviewAnalysisResponseSchema(diffResult.value), 120_000);
+            if (!analysis) {
+                return { ok: false, error: "Copilot did not return review analysis." };
+            }
+            if (instance.review !== review) {
+                return { ok: false, error: "Pull request data changed during analysis. Analyze the refreshed patch again." };
+            }
+            return { ok: true, value: analysis };
+        }
+        catch {
+            return {
+                ok: false,
+                error: "Copilot could not complete the review analysis. Refresh the pull request and try again.",
+            };
+        }
+    })();
+    instance.analysisPromise = analysisPromise;
+    try {
+        return await analysisPromise;
+    }
+    finally {
+        if (instance.analysisPromise === analysisPromise)
+            instance.analysisPromise = undefined;
+    }
 }
 async function startServer(instance) {
     const server = createServer(async (request, response) => {
@@ -173,6 +244,36 @@ async function startServer(instance) {
             }
             else {
                 sendJson(response, 503, { error: instance.error ?? "Pull request data is not available." });
+            }
+            return;
+        }
+        if (request.method === "GET" && requestUrl.pathname === "/api/diff") {
+            const filePath = requestUrl.searchParams.get("filePath");
+            if (!filePath) {
+                sendJson(response, 400, { error: "Provide a changed file path." });
+                return;
+            }
+            const review = instance.review;
+            if (!review) {
+                sendJson(response, 503, { error: instance.error ?? "Pull request data is not available." });
+                return;
+            }
+            const result = await createGitHubRepository(instance.workingDirectory).loadDiff(review, filePath);
+            if (result.ok) {
+                sendJson(response, 200, { diff: result.value });
+            }
+            else {
+                sendJson(response, 404, { error: result.error });
+            }
+            return;
+        }
+        if (request.method === "POST" && requestUrl.pathname === "/api/analyze") {
+            const result = await analyzeInstance(instance);
+            if (result.ok) {
+                sendJson(response, 200, { analysis: result.value });
+            }
+            else {
+                sendJson(response, 503, { error: result.error });
             }
             return;
         }
@@ -240,7 +341,7 @@ const actionHandlers = {
         return {
             pullRequestUrl: review.url,
             file,
-            reviewCues: review.reviewCues,
+            heuristicReviewPrompts: review.heuristicReviewPrompts,
             navigationUrl: file.diffUrl,
         };
     },
@@ -279,8 +380,10 @@ await joinSession({
                         instance = {
                             workingDirectory: context.workingDirectory,
                             pullRequestUrl: pullRequestUrl.value,
+                            copilotSession: context.session,
                             review: undefined,
                             error: undefined,
+                            analysisPromise: undefined,
                             server: undefined,
                         };
                         const started = await startServer(instance);
@@ -289,6 +392,7 @@ await joinSession({
                         await refreshInstance(instance);
                         return { title: declaration.displayName, url: started.url };
                     }
+                    instance.copilotSession = context.session;
                     await refreshInstance(instance);
                     const address = instance.server?.address();
                     if (!address || typeof address === "string") {

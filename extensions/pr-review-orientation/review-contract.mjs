@@ -57,10 +57,70 @@ function isChangeGroup(value) {
         && isNonNegativeInteger(value.additions)
         && isNonNegativeInteger(value.deletions);
 }
-function isReviewCue(value) {
+function isReviewPrompt(value) {
     if (!isRecord(value))
         return false;
     return isString(value.title) && isString(value.detail);
+}
+function isOneOf(value, values) {
+    return typeof value === "string" && values.some((candidate) => candidate === value);
+}
+function isStringArray(value) {
+    return Array.isArray(value) && value.every(isString);
+}
+function isReviewFinding(value) {
+    if (!isRecord(value))
+        return false;
+    return isOneOf(value.severity, ["high", "medium", "low", "info"])
+        && isString(value.title)
+        && isString(value.explanation)
+        && isString(value.filePath)
+        && isString(value.evidence);
+}
+function isReviewChange(value) {
+    if (!isRecord(value))
+        return false;
+    return isString(value.id)
+        && isOneOf(value.priority, ["high", "medium", "low"])
+        && isString(value.title)
+        && isString(value.summary)
+        && isStringArray(value.filePaths)
+        && isStringArray(value.implications)
+        && Array.isArray(value.findings)
+        && value.findings.every(isReviewFinding);
+}
+export function isReviewAnalysis(value) {
+    if (!isRecord(value) || !isRecord(value.coverage))
+        return false;
+    const coverage = value.coverage;
+    return isString(value.summary)
+        && Array.isArray(value.changes)
+        && value.changes.every(isReviewChange)
+        && isNonNegativeInteger(coverage.includedFiles)
+        && isNonNegativeInteger(coverage.totalFiles)
+        && isNonNegativeInteger(coverage.omittedFiles)
+        && typeof coverage.truncated === "boolean"
+        && (coverage.note === null || isString(coverage.note))
+        && (value.verificationNote === null || isString(value.verificationNote));
+}
+function isDiffFilePatch(value) {
+    if (!isRecord(value))
+        return false;
+    return isString(value.path) && isString(value.patch);
+}
+export function isDiffContext(value) {
+    if (!isRecord(value))
+        return false;
+    return isString(value.pullRequestUrl)
+        && (value.selectedFile === undefined || isString(value.selectedFile))
+        && isString(value.patch)
+        && Array.isArray(value.filePatches)
+        && value.filePatches.every(isDiffFilePatch)
+        && isNonNegativeInteger(value.includedFiles)
+        && isNonNegativeInteger(value.totalFiles)
+        && isNonNegativeInteger(value.omittedFiles)
+        && typeof value.truncated === "boolean"
+        && (value.note === null || isString(value.note));
 }
 export function isReviewBrief(value) {
     if (!isRecord(value))
@@ -80,11 +140,21 @@ export function isReviewBrief(value) {
         && value.files.every(isReviewFile)
         && Array.isArray(value.changeMap)
         && value.changeMap.every(isChangeGroup)
-        && Array.isArray(value.reviewCues)
-        && value.reviewCues.every(isReviewCue);
+        && Array.isArray(value.heuristicReviewPrompts)
+        && value.heuristicReviewPrompts.every(isReviewPrompt);
 }
 export function parseReviewBrief(value) {
     return isReviewBrief(value)
         ? success(value)
         : failure("Pull request data did not match the expected review brief format.");
+}
+export function parseReviewAnalysis(value) {
+    return isReviewAnalysis(value)
+        ? success(value)
+        : failure("Copilot returned review analysis in an unexpected format.");
+}
+export function parseDiffContext(value) {
+    return isDiffContext(value)
+        ? success(value)
+        : failure("The review service returned patch context in an unexpected format.");
 }

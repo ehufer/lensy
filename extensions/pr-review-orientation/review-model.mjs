@@ -8,7 +8,7 @@ const isString = (value) => typeof value === "string";
 function parseCount(value, fallback) {
     return isNonNegativeInteger(value) ? value : fallback;
 }
-function reviewCues(files, additions, deletions) {
+function heuristicReviewPrompts(files, additions, deletions) {
     const paths = files.map(({ path }) => path.toLowerCase());
     const cues = [];
     if (paths.some((path) => /(^|\/)(auth|authorization|authentication|permissions?|access-control|rbac)(\/|\.|$)/i.test(path))) {
@@ -110,7 +110,7 @@ export function buildReviewBrief(input) {
         files,
         changeMap: [...changeGroups].map(([name, group]) => ({ name, ...group })).sort((left, right) => (right.additions + right.deletions) - (left.additions + left.deletions)
             || left.name.localeCompare(right.name)),
-        reviewCues: reviewCues(files, additions, deletions),
+        heuristicReviewPrompts: heuristicReviewPrompts(files, additions, deletions),
     };
     return success(model);
 }

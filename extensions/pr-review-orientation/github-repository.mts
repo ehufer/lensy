@@ -6,6 +6,7 @@ import {
 import {
     parsePullRequestTarget,
     type DiffContext,
+    type DiffFilePatch,
     type PullRequestTarget,
     type Result,
     type ReviewBrief,
@@ -119,6 +120,7 @@ export function buildDiffContext(
     let remaining = maxPatchCharacters;
     let truncated = false;
     const chunks: string[] = [];
+    const filePatches: DiffFilePatch[] = [];
     let includedFiles = 0;
     let omittedFiles = 0;
 
@@ -128,18 +130,25 @@ export function buildDiffContext(
             continue;
         }
 
-        const section = `diff -- ${file.filename}\n${file.patch}\n`;
+        const header = `diff -- ${file.filename}\n`;
+        const section = `${header}${file.patch}\n`;
         if (remaining === 0) {
             truncated = true;
             break;
         }
         if (section.length > remaining) {
-            chunks.push(section.slice(0, remaining));
-            includedFiles += 1;
+            const availablePatchCharacters = Math.max(0, remaining - header.length);
+            if (availablePatchCharacters > 0) {
+                const patch = file.patch.slice(0, availablePatchCharacters);
+                chunks.push(`${header}${patch}`);
+                filePatches.push({ path: file.filename, patch });
+                includedFiles += 1;
+            }
             truncated = true;
             break;
         }
         chunks.push(section);
+        filePatches.push({ path: file.filename, patch: file.patch });
         includedFiles += 1;
         remaining -= section.length;
     }
@@ -157,6 +166,7 @@ export function buildDiffContext(
         pullRequestUrl: review.url,
         selectedFile: filePath,
         patch: chunks.join(""),
+        filePatches,
         includedFiles,
         totalFiles: selected.length,
         omittedFiles: omittedTotal,
