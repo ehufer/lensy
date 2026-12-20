@@ -8,7 +8,7 @@ The source extension in `extensions/pr-review-orientation/` puts an impact-order
 
 Path- and size-based prompts remain available under **Review prompts (heuristic only)** and are never presented as code findings. Patch retrieval is bounded and the canvas reports when files were omitted or output was truncated.
 
-Open the **Interactive PR Review** canvas without input to use the pull request for the current branch, or pass a canonical HTTPS pull request URL to review another one. The GitHub CLI (`gh`) must be installed and authenticated in the session environment. Choosing **Analyze with Copilot** starts a focused, one-turn analysis in the current conversation. Use **Refresh** to reload PR metadata; refreshed patches must be analyzed again.
+Open the **Interactive PR Review** canvas without input to use the pull request for the current branch, or pass a canonical HTTPS pull request URL to review another one. The GitHub CLI (`gh`) must be installed and authenticated in the session environment. Choosing **Analyze with Copilot** starts a focused analysis in the current conversation. Use **Refresh** to reload PR metadata; refreshed patches must be analyzed again.
 
 To install it for use across repositories, use Copilot's native extension installer with this folder URL and choose **user scope**:
 

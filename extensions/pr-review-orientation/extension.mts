@@ -198,7 +198,6 @@ async function analyzeInstance(instance: ReviewCanvasInstance): Promise<Result<R
                 {
                     prompt: buildReviewAnalysisPrompt(review, diffResult.value),
                     displayPrompt: "Analyze pull request patches for the review canvas",
-                    maxToolTurns: 1,
                 },
                 createReviewAnalysisResponseSchema(diffResult.value),
                 120_000,
