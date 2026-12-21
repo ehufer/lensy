@@ -22,3 +22,25 @@ npm run build:extension
 npm run typecheck
 npm test
 ```
+
+### Previewing the UI without a pull request
+
+`npm run preview` serves the real canvas page from a recorded pull request in `extensions/pr-review-orientation/test/fixtures/`, with no GitHub request and no Copilot analysis:
+
+```sh
+npm run preview                                # first fixture at http://127.0.0.1:4173/
+npm run preview -- cli-cli-15360 --state analysis-error --delay 800
+```
+
+`--state` selects `ready`, `analyzing`, `analysis-error`, `diff-error`, or `load-error`; `--delay` slows each API response so loading states are visible. The recorded model response goes through the same evidence validation as a live one.
+
+### Testing the analysis without the UI
+
+A fixture holds a pull request's review brief, its per-file patches, and optionally the raw JSON a model returned (`rawAnalysis`). Every fixture is replayed by `npm test`: patches must parse to GitHub's line counts, highlighting must preserve each line, and the recorded analysis must survive evidence validation.
+
+```sh
+npm run fixture -- capture https://github.com/owner/repo/pull/123   # record the brief and patches
+npm run fixture -- prompt owner-repo-123                            # print the analysis prompt
+```
+
+Run the printed prompt through a model and save its JSON reply as the fixture's `rawAnalysis` to compare prompt or model changes on the same patches. Fixtures are committed, so capture only pull requests whose contents can be published.
