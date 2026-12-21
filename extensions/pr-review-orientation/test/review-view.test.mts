@@ -108,6 +108,62 @@ function makeApi(stageComment: NonNullable<ReviewApi["stageComment"]>): ReviewAp
     };
 }
 
+test("DOM: keeps h2 PR title, h3 change title, dropdown outside top header, and inline line-anchored implications", async () => {
+    await withDom(async (root) => {
+        const baseApi = makeApi(async () => ({ ok: true, value: undefined }));
+        const api: ReviewApi = {
+            ...baseApi,
+            analyze: async () => ({
+                ok: true,
+                value: {
+                    ...analysis,
+                    changes: [{
+                        ...analysis.changes[0]!,
+                        implications: [
+                            {
+                                text: "Callers reading oldLine must switch to newLineA.",
+                                filePath: "src/app.ts",
+                                evidence: "+const newLineA = 2;",
+                            },
+                            "Cross-cutting note without a single line.",
+                        ],
+                    }],
+                },
+            }),
+        };
+        const viewModel = createReviewViewModel(api);
+        const unmount = mountReviewView(root, viewModel);
+        await viewModel.load();
+        await flush();
+
+        assert.equal(root.querySelector("h2.pr-title")?.textContent, review.title);
+        assert.equal(root.querySelector(".stats"), null);
+        assert.equal(root.querySelector(".secondary-context"), null);
+        assert.equal(root.querySelector("h3.change-title")?.textContent, "Update constants");
+        assert.equal(root.querySelector(".changed-files"), null);
+        assert.equal(root.querySelector(".change-summary")?.textContent, "Changes+2−1");
+        assert.equal(root.querySelector(".snippet-heading a")?.textContent, "src/app.ts");
+        const changeSelect = root.querySelector('select[aria-label="Jump to a prioritized change"]');
+        assert.ok(changeSelect);
+        assert.equal(changeSelect.closest(".review-header"), null);
+        const patchContext = root.querySelector<HTMLElement>(".patch-context");
+        assert.ok(patchContext);
+        assert.equal(patchContext.closest("section"), null);
+        const inlineImplication = patchContext.querySelector<HTMLElement>(".inline-implication-card");
+        assert.ok(inlineImplication);
+        assert.match(inlineImplication.textContent ?? "", /Callers reading oldLine must switch to newLineA\./);
+        assert.equal(inlineImplication.querySelector(".inline-comment-range-pill")?.textContent, "Line 11");
+        assert.ok(patchContext.querySelector('.patch-line[data-diff-line-index="3"].patch-line-annotated-implication'));
+        assert.ok(root.querySelector(".change-sticky .change-title"));
+        assert.ok(root.querySelector(".change-sticky .diff-bar"));
+        const generalImplications = root.querySelector<HTMLElement>(".implications-panel");
+        assert.ok(generalImplications);
+        assert.match(generalImplications.textContent ?? "", /Cross-cutting note without a single line\./);
+        assert.ok(Array.from(root.querySelectorAll("button")).some((button) => button.textContent === "Refresh"));
+        unmount();
+    });
+});
+
 test("DOM: staging replaces composer with hardened Pending cards and keeps multiple comments visible", async () => {
     await withDom(async (root) => {
         const viewModel = createReviewViewModel(makeApi(async () => ({ ok: true, value: undefined })));

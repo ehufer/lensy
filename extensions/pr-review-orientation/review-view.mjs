@@ -1,5 +1,5 @@
 import { reviewStepsForAnalysis, } from "./review-view-model.mjs";
-import { clampDiffLineSelectionToHunk, createDiffLineSelection, diffLineTargetAt, formatDiffSelectionLabel, highlightDiffLines, isDiffLineSelected, isStageableSelection, parseUnifiedDiff, } from "./review-diff.mjs";
+import { clampDiffLineSelectionToHunk, createDiffLineSelection, diffLineTargetAt, findEvidenceAnchorRange, formatDiffSelectionLabel, highlightDiffLines, isDiffLineSelected, isStageableSelection, parseUnifiedDiff, } from "./review-diff.mjs";
 function element(tag, className, text) {
     const node = document.createElement(tag);
     if (className)
@@ -12,50 +12,6 @@ function section(heading) {
     const node = element("section");
     node.append(element("h2", undefined, heading));
     return node;
-}
-function formatCount(value) {
-    return new Intl.NumberFormat().format(value);
-}
-function makeStat(label, value, color = "") {
-    const node = element("div", "stat");
-    node.append(element("strong", color, value), element("span", "", label));
-    return node;
-}
-function renderReviewPrompts(cues) {
-    const details = element("details");
-    const summary = element("summary", undefined, "Review prompts (heuristic only)");
-    details.append(summary);
-    details.append(element("p", "muted analysis-note", "These prompts come from changed paths and overall size. They are not code findings and are not included in the Copilot evidence-backed findings."));
-    if (cues.length === 0) {
-        details.append(element("p", "empty", "No heuristic prompts were flagged."));
-        return details;
-    }
-    const list = element("ul", "cue-list");
-    for (const cue of cues) {
-        const item = element("li", "cue");
-        item.append(element("strong", undefined, cue.title), element("span", undefined, cue.detail));
-        list.append(item);
-    }
-    details.append(list);
-    return details;
-}
-function renderChangeMap(review) {
-    const details = element("details");
-    details.append(element("summary", undefined, "Directory change map"));
-    if (review.changeMap.length === 0) {
-        details.append(element("p", "empty", "No changed files were returned."));
-        return details;
-    }
-    const grid = element("div", "change-map");
-    for (const group of review.changeMap) {
-        const card = element("div", "map-group");
-        const counts = element("div", "file-stats");
-        counts.append(element("span", "added", `+${formatCount(group.additions)}`), element("span", "removed", `−${formatCount(group.deletions)}`));
-        card.append(element("strong", undefined, group.name), element("div", "muted", `${group.files} file${group.files === 1 ? "" : "s"}`), counts);
-        grid.append(card);
-    }
-    details.append(grid);
-    return details;
 }
 function fileLink(file) {
     const link = element("a", "change-path", file.path);
@@ -73,23 +29,14 @@ function fileForPath(filePath, review) {
         diffUrl: `${review.url}/files`,
     };
 }
-function renderFiles(files) {
-    const details = element("details");
-    details.append(element("summary", undefined, `All changed files (${formatCount(files.length)})`));
-    if (files.length === 0) {
-        details.append(element("p", "empty", "No changed files were returned."));
-        return details;
-    }
-    const list = element("div", "file-list");
-    for (const file of files) {
-        const row = element("div", "file");
-        const counts = element("span", "file-stats");
-        counts.append(element("span", "muted", file.changeType), element("span", "added", `+${formatCount(file.additions)}`), element("span", "removed", `−${formatCount(file.deletions)}`));
-        row.append(fileLink(file), counts);
-        list.append(row);
-    }
-    details.append(list);
-    return details;
+function formatCount(value) {
+    return new Intl.NumberFormat().format(value);
+}
+function renderChangeStats(review) {
+    const summary = element("div", "change-summary");
+    summary.setAttribute("aria-label", `Changes: ${formatCount(review.additions)} additions and ${formatCount(review.deletions)} deletions`);
+    summary.append(element("span", "", "Changes"), element("span", "added", `+${formatCount(review.additions)}`), element("span", "removed", `−${formatCount(review.deletions)}`));
+    return summary;
 }
 function makeButton(label, action, disabled = false) {
     const button = element("button", "", label);
@@ -201,7 +148,38 @@ function updateSelectedRowClasses(container, lines, selection) {
             button.setAttribute("aria-pressed", selected ? "true" : "false");
     }
 }
-function renderPatchContext(filePath, state, viewModel, onCloseReturnFocus) {
+function renderInlineImplicationCard(item) {
+    const card = element("aside", "inline-annotation-card inline-implication-card");
+    card.setAttribute("aria-label", "Copilot implication");
+    const header = element("div", "inline-annotation-header");
+    const meta = element("div", "inline-annotation-meta");
+    meta.append(element("span", "inline-annotation-source", "Copilot"), element("span", "inline-annotation-badge inline-annotation-badge-implication", "Implication"));
+    header.append(meta);
+    if (item.lineLabel) {
+        header.append(element("span", "inline-comment-range-pill", item.lineLabel));
+    }
+    const body = element("div", "inline-annotation-body");
+    body.append(element("p", "inline-implication-body", item.text));
+    card.append(header, body);
+    return card;
+}
+function renderInlineFindingCard(item) {
+    const { finding, lineLabel } = item;
+    const card = element("aside", "inline-annotation-card inline-finding-card");
+    card.setAttribute("aria-label", "Copilot finding");
+    const header = element("div", "inline-annotation-header");
+    const meta = element("div", "inline-annotation-meta");
+    meta.append(element("span", "inline-annotation-source", "Copilot"), element("span", `priority priority-${finding.severity}`, `Finding · ${finding.severity}`));
+    header.append(meta);
+    if (lineLabel) {
+        header.append(element("span", "inline-comment-range-pill", lineLabel));
+    }
+    const body = element("div", "inline-annotation-body");
+    body.append(element("strong", "inline-annotation-title", finding.title), element("p", "inline-implication-body", finding.explanation));
+    card.append(header, body);
+    return card;
+}
+function renderPatchContext(filePath, state, viewModel, onCloseReturnFocus, annotations, preParsedLines) {
     const panel = element("div", "patch-panel");
     if (state.loadingDiffPaths.includes(filePath)) {
         panel.append(element("p", "muted", "Loading patch context…"));
@@ -222,7 +200,7 @@ function renderPatchContext(filePath, state, viewModel, onCloseReturnFocus) {
         container.setAttribute("role", "region");
         container.setAttribute("aria-label", `Unified diff for ${filePath}`);
         container.dataset.filePath = filePath;
-        const lines = parseUnifiedDiff(patch);
+        const lines = preParsedLines ?? parseUnifiedDiff(patch);
         const highlightedLines = highlightDiffLines(lines, filePath);
         const selection = state.commentSelections[filePath] ?? null;
         const draft = state.commentDrafts[filePath] ?? "";
@@ -303,10 +281,12 @@ function renderPatchContext(filePath, state, viewModel, onCloseReturnFocus) {
             const line = lines[i];
             const target = diffLineTargetAt(lines, i);
             const selected = isDiffLineSelected(selection, i, line);
+            const highlight = annotations?.lineHighlights.get(i);
             const rowClasses = [
                 "patch-line",
                 `patch-line-${line.kind}`,
                 target ? "patch-line-selectable" : "",
+                highlight ? `patch-line-annotated patch-line-annotated-${highlight}` : "",
                 selected ? "patch-line-selected" : "",
             ].filter(Boolean).join(" ");
             const row = element("div", rowClasses);
@@ -383,6 +363,12 @@ function renderPatchContext(filePath, state, viewModel, onCloseReturnFocus) {
             }
             row.append(gutter, oldNumber, newNumber, code);
             container.append(row);
+            for (const implication of annotations?.implicationsByLine.get(i) ?? []) {
+                container.append(renderInlineImplicationCard(implication));
+            }
+            for (const finding of annotations?.findingsByLine.get(i) ?? []) {
+                container.append(renderInlineFindingCard(finding));
+            }
             for (const staged of state.stagedComments) {
                 if (staged.filePath === filePath && staged.selection.end.diffLineIndex === i) {
                     container.append(renderStagedCommentCard(staged, state.review.url));
@@ -405,64 +391,148 @@ function renderFinding(finding, state) {
     card.append(heading, element("p", undefined, finding.explanation), fileLink(fileForPath(finding.filePath, state.review)), element("pre", "finding-evidence", finding.evidence));
     return card;
 }
-function renderChangeFile(snippet, state, viewModel, onCloseReturnFocus) {
-    const node = document.createDocumentFragment();
+function renderChangeFileHeader(snippet, state, navigation, inlineNoteCount) {
+    const bar = element("div", "diff-bar");
     const heading = element("div", "snippet-heading");
     heading.append(fileLink(fileForPath(snippet.path, state.review)));
+    if (inlineNoteCount > 0) {
+        heading.append(element("span", "inline-notes-pill", `${inlineNoteCount} Copilot ${inlineNoteCount === 1 ? "note" : "notes"}`));
+    }
     if (snippet.generatedOutputPath) {
         heading.append(element("span", "muted", "Generated output:"), fileLink(fileForPath(snippet.generatedOutputPath, state.review)));
     }
-    node.append(heading, renderPatchContext(snippet.path, state, viewModel, onCloseReturnFocus));
-    return node;
+    bar.append(heading, navigation);
+    return bar;
 }
-function renderChange(change, analysis, state, viewModel, onCloseReturnFocus) {
-    const node = section("Prioritized change");
-    const header = element("div", "change-heading");
-    header.append(element("span", `priority priority-${change.priority}`, `${change.priority} priority`));
-    node.append(header, element("h3", undefined, change.title), element("p", "review-summary", change.summary));
+function renderImplications(implications) {
+    const panel = element("div", "implications-panel");
+    panel.append(element("div", "implications-heading", "Implications"));
+    const list = element("ul", "implications");
+    for (const implication of implications)
+        list.append(element("li", undefined, implication));
+    panel.append(list);
+    return panel;
+}
+function partitionChangeAnnotations(change, filePath, lines) {
+    const implicationsByLine = new Map();
+    const findingsByLine = new Map();
+    const lineHighlights = new Map();
+    const generalImplications = [];
+    const remainingFindings = [];
+    let inlineNoteCount = 0;
+    for (const item of change.implications) {
+        if (typeof item === "string") {
+            generalImplications.push(item);
+            continue;
+        }
+        if (item.filePath && item.evidence) {
+            if (filePath && lines && item.filePath === filePath) {
+                const range = findEvidenceAnchorRange(lines, item.evidence);
+                if (range !== null) {
+                    const bucket = implicationsByLine.get(range.endIndex) ?? [];
+                    bucket.push({ text: item.text, lineLabel: range.label });
+                    implicationsByLine.set(range.endIndex, bucket);
+                    for (let idx = range.startIndex; idx <= range.endIndex; idx += 1) {
+                        if (!lineHighlights.has(idx))
+                            lineHighlights.set(idx, "implication");
+                    }
+                    inlineNoteCount += 1;
+                    continue;
+                }
+                generalImplications.push(item.text);
+            }
+            continue;
+        }
+        generalImplications.push(item.text);
+    }
+    for (const finding of change.findings) {
+        if (filePath && lines && finding.filePath === filePath) {
+            const range = findEvidenceAnchorRange(lines, finding.evidence);
+            if (range !== null) {
+                const bucket = findingsByLine.get(range.endIndex) ?? [];
+                bucket.push({ finding, lineLabel: range.label });
+                findingsByLine.set(range.endIndex, bucket);
+                for (let idx = range.startIndex; idx <= range.endIndex; idx += 1) {
+                    lineHighlights.set(idx, "finding");
+                }
+                inlineNoteCount += 1;
+                continue;
+            }
+        }
+        remainingFindings.push(finding);
+    }
+    return {
+        annotations: { implicationsByLine, findingsByLine, lineHighlights },
+        inlineNoteCount,
+        generalImplications,
+        remainingFindings,
+    };
+}
+function renderChange(change, analysis, state, viewModel, onCloseReturnFocus, changeSwitcher) {
+    const node = element("div", "change-view");
     const reviewSteps = reviewStepsForAnalysis(analysis);
     const reviewStepIndex = reviewSteps.findIndex((step) => step.changeId === change.id && step.snippetIndex === state.currentSnippetIndex);
     const currentStep = reviewSteps[reviewStepIndex];
-    const progress = currentStep
+    const changeNumber = currentStep ? currentStep.changeIndex + 1 : Math.max(1, analysis.changes.findIndex((item) => item.id === change.id) + 1);
+    const snippetProgress = currentStep
         ? currentStep.snippetCount > 0
-            ? `Change ${currentStep.changeIndex + 1} of ${analysis.changes.length} · Snippet ${currentStep.snippetIndex + 1} of ${currentStep.snippetCount}`
-            : `Change ${currentStep.changeIndex + 1} of ${analysis.changes.length} · No code excerpt`
+            ? `Snippet ${currentStep.snippetIndex + 1}/${currentStep.snippetCount}`
+            : "No code excerpt"
         : "Review step unavailable";
+    const snippetPath = currentStep?.snippet?.path;
+    const snippetPatch = snippetPath
+        ? state.diffContexts[snippetPath]?.filePatches.find(({ path }) => path === snippetPath)?.patch
+        : undefined;
+    const parsedLines = snippetPatch ? parseUnifiedDiff(snippetPatch) : null;
+    const { annotations, inlineNoteCount, generalImplications, remainingFindings, } = partitionChangeAnnotations(change, snippetPath, parsedLines);
+    node.append(changeSwitcher);
+    const sticky = element("div", "change-sticky");
+    const overview = element("div", "change-overview");
+    const kicker = element("div", "change-kicker");
+    kicker.append(element("span", `priority priority-${change.priority}`, `${change.priority} priority`), element("span", "change-step-label", `Change ${changeNumber} of ${analysis.changes.length}`));
+    overview.append(kicker, element("h3", "change-title", change.title), element("p", "review-summary", change.summary));
+    sticky.append(overview);
     const navigation = element("nav", "review-nav");
     navigation.setAttribute("aria-label", "Review steps");
-    navigation.append(makeButton("Previous", () => viewModel.previousReviewStep(), reviewStepIndex <= 0), element("div", "change-count", progress), makeButton("Next", () => viewModel.nextReviewStep(), reviewStepIndex < 0 || reviewStepIndex >= reviewSteps.length - 1));
-    node.append(navigation);
+    navigation.append(element("span", "change-count", snippetProgress), makeButton("Previous", () => viewModel.previousReviewStep(), reviewStepIndex <= 0), makeButton("Next", () => viewModel.nextReviewStep(), reviewStepIndex < 0 || reviewStepIndex >= reviewSteps.length - 1));
     if (currentStep?.snippet) {
-        node.append(renderChangeFile(currentStep.snippet, state, viewModel, onCloseReturnFocus));
+        sticky.append(renderChangeFileHeader(currentStep.snippet, state, navigation, inlineNoteCount));
+        node.append(sticky);
+        if (generalImplications.length > 0) {
+            const generalWrap = element("div", "general-implications-wrap");
+            generalWrap.append(renderImplications(generalImplications));
+            node.append(generalWrap);
+        }
+        node.append(renderPatchContext(currentStep.snippet.path, state, viewModel, onCloseReturnFocus, annotations, parsedLines ?? undefined));
     }
     else {
-        node.append(element("p", "empty", "No changed-file snippets were associated with this change."));
+        const bar = element("div", "diff-bar");
+        bar.append(element("span", "muted", "No code excerpt"), navigation);
+        sticky.append(bar);
+        node.append(sticky);
+        if (generalImplications.length > 0) {
+            const generalWrap = element("div", "general-implications-wrap");
+            generalWrap.append(renderImplications(generalImplications));
+            node.append(generalWrap);
+        }
+        node.append(element("p", "empty change-empty", "No changed-file snippets were associated with this change."));
     }
-    if (change.implications.length > 0) {
-        node.append(element("h4", undefined, "Implications"));
-        const list = element("ul", "implications");
-        for (const implication of change.implications)
-            list.append(element("li", undefined, implication));
-        node.append(list);
-    }
-    node.append(element("h4", undefined, "Patch-backed findings"));
-    if (change.findings.length > 0) {
+    if (remainingFindings.length > 0) {
+        const findingsSection = element("div", "findings-section");
+        findingsSection.append(element("h3", "findings-heading", "Other findings in this change"));
         const findings = element("div", "findings");
-        for (const finding of change.findings)
+        for (const finding of remainingFindings)
             findings.append(renderFinding(finding, state));
-        node.append(findings);
-    }
-    else {
-        node.append(element("p", "empty", "No evidence-verified finding was returned. Review the implications and patch context; this is not a guarantee that the change is defect-free."));
+        findingsSection.append(findings);
+        node.append(findingsSection);
     }
     return node;
 }
 function renderReviewQueue(state, viewModel, onCloseReturnFocus) {
     const fragment = document.createDocumentFragment();
-    const node = section("Review changes");
-    node.append(element("p", "muted", "Review one focused change at a time. Its changed-file excerpt loads automatically; open the file link for the full diff."));
+    const node = element("section", "review-workspace");
+    node.setAttribute("aria-label", "Pull request code review");
     if (state.analysis) {
-        node.append(element("p", "review-summary", state.analysis.summary));
         if (state.analysis.coverage.note) {
             node.append(element("p", "analysis-note", state.analysis.coverage.note));
         }
@@ -481,21 +551,19 @@ function renderReviewQueue(state, viewModel, onCloseReturnFocus) {
             const selectedIndex = changes.findIndex(({ id }) => id === state.currentChangeId);
             const index = selectedIndex < 0 ? 0 : selectedIndex;
             const current = changes[index >= 0 ? index : 0];
-            const jump = element("div", "change-jump");
-            jump.append(element("label", "muted", "Jump to a prioritized change"));
-            const select = element("select");
+            const switcher = element("div", "change-switcher");
+            const select = element("select", "change-select");
             select.setAttribute("aria-label", "Jump to a prioritized change");
-            for (const change of changes) {
-                const option = element("option", "", `${change.priority.toUpperCase()} · ${change.title}`);
+            for (const [changeIndex, change] of changes.entries()) {
+                const option = element("option", "", `${changeIndex + 1}/${changes.length} · ${change.priority.toUpperCase()} · ${change.title}`);
                 option.value = change.id;
                 option.selected = change.id === current?.id;
                 select.append(option);
             }
             select.addEventListener("change", () => viewModel.selectChange(select.value));
-            jump.append(select);
-            node.append(jump);
+            switcher.append(select);
             if (current)
-                fragment.append(renderChange(current, state.analysis, state, viewModel, onCloseReturnFocus));
+                fragment.append(renderChange(current, state.analysis, state, viewModel, onCloseReturnFocus, switcher));
         }
     }
     else {
@@ -510,38 +578,29 @@ function renderReviewQueue(state, viewModel, onCloseReturnFocus) {
         failure.append(element("p", "error", state.analysisError), makeButton("Retry analysis", () => void viewModel.analyze()));
         node.append(failure);
     }
-    node.append(element("p", "muted analysis-note", "The PR description and patch are treated as untrusted data. Copilot analyzes them with a separate reviewer agent that has no tools; if the runtime does not support that, the analysis runs in this conversation under its tool policy."));
     fragment.prepend(node);
     return fragment;
 }
 function renderReview(state, viewModel, onCloseReturnFocus) {
-    const { review } = state;
     const root = element("main");
-    const header = element("header");
-    const heading = element("div");
-    heading.append(element("div", "eyebrow", "INTERACTIVE PULL REQUEST REVIEW"), element("h1", undefined, review.title));
-    const meta = element("div", "meta");
-    const pullRequestLink = element("a", "", `#${review.number}`);
-    pullRequestLink.href = review.url;
-    pullRequestLink.target = "_blank";
-    pullRequestLink.rel = "noreferrer";
-    meta.append(pullRequestLink, document.createTextNode(`${review.author} · ${review.stateLabel} · ${review.baseRefName} ← ${review.headRefName}`));
-    heading.append(meta);
+    const topChrome = element("div", "review-header");
+    const headerRow = element("div", "review-header-row");
+    const context = element("div", "pr-context");
+    context.append(element("h2", "pr-title", state.review.title), renderChangeStats(state.review));
     const refreshButton = makeButton(state.refreshing ? "Refreshing…" : "Refresh", () => {
         void viewModel.refresh();
     }, state.refreshing);
-    header.append(heading, refreshButton);
-    root.append(header);
-    const stats = element("div", "stats");
-    stats.append(makeStat("Files changed", formatCount(review.changedFiles)), makeStat("Additions", `+${formatCount(review.additions)}`, "added"), makeStat("Deletions", `−${formatCount(review.deletions)}`, "removed"));
-    root.append(stats, renderReviewQueue(state, viewModel, onCloseReturnFocus));
-    const metadata = element("section", "secondary-context");
-    metadata.append(renderChangeMap(review), renderFiles(review.files), renderReviewPrompts(review.heuristicReviewPrompts));
-    const description = element("details");
-    description.append(element("summary", undefined, "Pull request description"));
-    description.append(element("p", review.description ? "description" : "empty", review.description || "No description was provided."));
-    metadata.append(description);
-    root.append(metadata);
+    headerRow.append(context, refreshButton);
+    topChrome.append(headerRow);
+    const queue = renderReviewQueue(state, viewModel, onCloseReturnFocus);
+    const workspace = queue.firstElementChild;
+    if (workspace && workspace.childElementCount > 0) {
+        topChrome.append(workspace);
+    }
+    else if (workspace) {
+        workspace.remove();
+    }
+    root.append(topChrome, queue);
     if (state.refreshError)
         root.append(element("p", "refresh-error", `Refresh failed: ${state.refreshError}`));
     return root;
@@ -549,7 +608,7 @@ function renderReview(state, viewModel, onCloseReturnFocus) {
 function renderState(state, viewModel, onCloseReturnFocus) {
     if (state.kind === "ready")
         return renderReview(state, viewModel, onCloseReturnFocus);
-    const root = element("main");
+    const root = element("main", "state-shell");
     root.append(element("div", "eyebrow", "INTERACTIVE PULL REQUEST REVIEW"), element("h1", undefined, state.kind === "loading" ? "Loading pull request…" : "Pull request unavailable"));
     if (state.kind === "error") {
         root.append(element("div", "error", state.message));
@@ -596,8 +655,8 @@ export function mountReviewView(root, viewModel) {
         }
         const existingPatch = root.querySelector(".patch-context");
         const preservedFile = existingPatch?.dataset.filePath;
-        const preservedScrollTop = existingPatch?.scrollTop ?? 0;
         const preservedScrollLeft = existingPatch?.scrollLeft ?? 0;
+        const preservedWindowScrollY = typeof window.scrollY === "number" ? window.scrollY : 0;
         const activeElement = document.activeElement;
         const preservedEditor = activeElement instanceof HTMLTextAreaElement
             && activeElement.classList.contains("inline-comment-input")
@@ -618,8 +677,10 @@ export function mountReviewView(root, viewModel) {
         root.replaceChildren(renderState(state, viewModel, onCloseReturnFocus));
         const nextPatch = root.querySelector(".patch-context");
         if (nextPatch && preservedFile && nextPatch.dataset.filePath === preservedFile) {
-            nextPatch.scrollTop = preservedScrollTop;
             nextPatch.scrollLeft = preservedScrollLeft;
+            if (typeof window.scrollTo === "function") {
+                window.scrollTo(window.scrollX ?? 0, preservedWindowScrollY);
+            }
         }
         if (pendingFocusLineIndex !== null) {
             const targetIndex = pendingFocusLineIndex;

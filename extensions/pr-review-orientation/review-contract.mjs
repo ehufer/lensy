@@ -77,6 +77,14 @@ function isReviewFinding(value) {
         && isString(value.filePath)
         && isString(value.evidence);
 }
+function isReviewImplication(value) {
+    if (isString(value))
+        return true;
+    if (!isRecord(value) || !isString(value.text))
+        return false;
+    return (value.filePath === undefined || isString(value.filePath))
+        && (value.evidence === undefined || isString(value.evidence));
+}
 function isReviewChange(value) {
     if (!isRecord(value))
         return false;
@@ -85,7 +93,8 @@ function isReviewChange(value) {
         && isString(value.title)
         && isString(value.summary)
         && isStringArray(value.filePaths)
-        && isStringArray(value.implications)
+        && Array.isArray(value.implications)
+        && value.implications.every(isReviewImplication)
         && Array.isArray(value.findings)
         && value.findings.every(isReviewFinding);
 }
