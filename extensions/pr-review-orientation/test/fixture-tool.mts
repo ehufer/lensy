@@ -1,5 +1,5 @@
 import { buildDiffContext, createGitHubRepository } from "../github-repository.mjs";
-import { buildReviewAnalysisPrompt } from "../review-analysis.mjs";
+import { buildReviewAnalysisPrompt, createReviewAnalysisResponseSchema } from "../review-analysis.mjs";
 import { parsePullRequestTarget } from "../review-contract.mjs";
 import { loadFixture, saveFixture } from "./review-fixtures.mjs";
 
@@ -33,7 +33,12 @@ if (command === "capture" && argument) {
         fail(error instanceof Error ? error.message : "The fixture could not be loaded."));
     const diff = buildDiffContext(fixture.review, undefined, fixture.files);
     if (!diff.ok) fail(diff.error);
-    console.log(buildReviewAnalysisPrompt(fixture.review, diff.value));
+    // The live analysis call passes the schema out of band, so a standalone prompt has to state it.
+    const schema = createReviewAnalysisResponseSchema(diff.value).toJSONSchema();
+    console.log([
+        buildReviewAnalysisPrompt(fixture.review, diff.value),
+        `Respond with only a JSON object, without Markdown fences or commentary, that matches this JSON Schema:\n${JSON.stringify(schema)}`,
+    ].join("\n\n"));
 } else {
     fail("Provide a command.");
 }
