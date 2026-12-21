@@ -541,6 +541,17 @@ export function mountReviewView(root, viewModel) {
         const preservedFile = existingPatch?.dataset.filePath;
         const preservedScrollTop = existingPatch?.scrollTop ?? 0;
         const preservedScrollLeft = existingPatch?.scrollLeft ?? 0;
+        const activeElement = document.activeElement;
+        const preservedEditor = activeElement instanceof HTMLTextAreaElement
+            && activeElement.classList.contains("inline-comment-input")
+            && activeElement.dataset.filePath
+            ? {
+                filePath: activeElement.dataset.filePath,
+                selectionStart: activeElement.selectionStart,
+                selectionEnd: activeElement.selectionEnd,
+                selectionDirection: activeElement.selectionDirection,
+            }
+            : null;
         const selectionChanged = prev?.kind === "ready"
             && state.kind === "ready"
             && prev.commentSelections !== state.commentSelections;
@@ -562,6 +573,15 @@ export function mountReviewView(root, viewModel) {
             if (textarea) {
                 textarea.focus();
                 textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+            }
+            return;
+        }
+        if (preservedEditor) {
+            const textarea = root.querySelector(".inline-comment-input");
+            if (textarea && textarea.dataset.filePath === preservedEditor.filePath) {
+                textarea.focus();
+                const maxOffset = textarea.value.length;
+                textarea.setSelectionRange(Math.min(preservedEditor.selectionStart, maxOffset), Math.min(preservedEditor.selectionEnd, maxOffset), preservedEditor.selectionDirection);
             }
         }
     });

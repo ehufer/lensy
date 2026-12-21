@@ -345,43 +345,77 @@ export function highlightDiffLines(lines: readonly UnifiedDiffLine[], path: stri
     return result;
 }
 
-function hunkIndexAt(lines: readonly UnifiedDiffLine[], diffLineIndex: number): number {
-    let hunkIndex = -1;
-    for (let i = 0; i <= diffLineIndex && i < lines.length; i += 1) {
-        if (lines[i]!.kind === "hunk") hunkIndex += 1;
+interface HunkTargetBounds {
+    first: DiffLineTarget;
+    last: DiffLineTarget;
+    targets: DiffLineTarget[];
+}
+
+interface DiffLineIndex {
+    targets: Array<DiffLineTarget | null>;
+    hunkBounds: Map<number, HunkTargetBounds>;
+}
+
+const diffLineIndexCache = new WeakMap<readonly UnifiedDiffLine[], DiffLineIndex>();
+
+function getDiffLineIndex(lines: readonly UnifiedDiffLine[]): DiffLineIndex {
+    const cached = diffLineIndexCache.get(lines);
+    if (cached) return cached;
+
+    const targets: Array<DiffLineTarget | null> = new Array(lines.length).fill(null);
+    const hunkBounds = new Map<number, HunkTargetBounds>();
+    let currentHunk = -1;
+
+    for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i]!;
+        if (line.kind === "hunk") {
+            currentHunk += 1;
+            continue;
+        }
+        const hunkIndex = currentHunk < 0 ? 0 : currentHunk;
+        let target: DiffLineTarget | null = null;
+        if (line.kind === "removed" && line.oldLineNumber !== null) {
+            target = {
+                diffLineIndex: i,
+                hunkIndex,
+                kind: "removed",
+                side: "LEFT",
+                line: line.oldLineNumber,
+                oldLineNumber: line.oldLineNumber,
+                newLineNumber: null,
+            };
+        } else if ((line.kind === "added" || line.kind === "context") && line.newLineNumber !== null) {
+            target = {
+                diffLineIndex: i,
+                hunkIndex,
+                kind: line.kind,
+                side: "RIGHT",
+                line: line.newLineNumber,
+                oldLineNumber: line.oldLineNumber,
+                newLineNumber: line.newLineNumber,
+            };
+        }
+        if (!target) continue;
+        targets[i] = target;
+        const bounds = hunkBounds.get(hunkIndex);
+        if (bounds) {
+            bounds.last = target;
+            bounds.targets.push(target);
+        } else {
+            hunkBounds.set(hunkIndex, { first: target, last: target, targets: [target] });
+        }
     }
-    return hunkIndex < 0 ? 0 : hunkIndex;
+
+    const index: DiffLineIndex = { targets, hunkBounds };
+    diffLineIndexCache.set(lines, index);
+    return index;
 }
 
 export function diffLineTargetAt(
     lines: readonly UnifiedDiffLine[],
     diffLineIndex: number,
 ): DiffLineTarget | null {
-    const line = lines[diffLineIndex];
-    if (!line) return null;
-    if (line.kind === "removed" && line.oldLineNumber !== null) {
-        return {
-            diffLineIndex,
-            hunkIndex: hunkIndexAt(lines, diffLineIndex),
-            kind: "removed",
-            side: "LEFT",
-            line: line.oldLineNumber,
-            oldLineNumber: line.oldLineNumber,
-            newLineNumber: null,
-        };
-    }
-    if ((line.kind === "added" || line.kind === "context") && line.newLineNumber !== null) {
-        return {
-            diffLineIndex,
-            hunkIndex: hunkIndexAt(lines, diffLineIndex),
-            kind: line.kind,
-            side: "RIGHT",
-            line: line.newLineNumber,
-            oldLineNumber: line.oldLineNumber,
-            newLineNumber: line.newLineNumber,
-        };
-    }
-    return null;
+    return getDiffLineIndex(lines).targets[diffLineIndex] ?? null;
 }
 
 function selectionBetween(
@@ -428,38 +462,37 @@ export function clampDiffLineSelectionToHunk(
     lines: readonly UnifiedDiffLine[],
     hoverIndex: number,
 ): DiffLineSelection {
-    const direct = diffLineTargetAt(lines, hoverIndex);
+    const index = getDiffLineIndex(lines);
+    const direct = index.targets[hoverIndex] ?? null;
     if (direct && direct.hunkIndex === current.hunkIndex) {
         return selectionBetween(current.filePath, current.anchor, direct);
     }
 
-    let firstInHunk: DiffLineTarget | null = null;
-    let lastInHunk: DiffLineTarget | null = null;
-    let closestInHunk: DiffLineTarget | null = null;
-    let closestDistance = Number.POSITIVE_INFINITY;
+    const bounds = index.hunkBounds.get(current.hunkIndex);
+    if (!bounds) return current;
+    if (hoverIndex <= bounds.first.diffLineIndex) {
+        return selectionBetween(current.filePath, current.anchor, bounds.first);
+    }
+    if (hoverIndex >= bounds.last.diffLineIndex) {
+        return selectionBetween(current.filePath, current.anchor, bounds.last);
+    }
 
-    for (let i = 0; i < lines.length; i += 1) {
-        const candidate = diffLineTargetAt(lines, i);
-        if (!candidate || candidate.hunkIndex !== current.hunkIndex) continue;
-        if (!firstInHunk) firstInHunk = candidate;
-        lastInHunk = candidate;
-        const distance = Math.abs(i - hoverIndex);
-        if (distance < closestDistance) {
-            closestDistance = distance;
-            closestInHunk = candidate;
+    let low = 0;
+    let high = bounds.targets.length - 1;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        if (bounds.targets[mid]!.diffLineIndex < hoverIndex) {
+            low = mid + 1;
+        } else {
+            high = mid;
         }
     }
-
-    if (!firstInHunk || !lastInHunk) return current;
-    if (hoverIndex <= firstInHunk.diffLineIndex) {
-        return selectionBetween(current.filePath, current.anchor, firstInHunk);
-    }
-    if (hoverIndex >= lastInHunk.diffLineIndex) {
-        return selectionBetween(current.filePath, current.anchor, lastInHunk);
-    }
-    return closestInHunk
-        ? selectionBetween(current.filePath, current.anchor, closestInHunk)
-        : current;
+    const right = bounds.targets[low]!;
+    const left = bounds.targets[low - 1];
+    const closest = left && Math.abs(left.diffLineIndex - hoverIndex) <= Math.abs(right.diffLineIndex - hoverIndex)
+        ? left
+        : right;
+    return selectionBetween(current.filePath, current.anchor, closest);
 }
 
 export function isDiffLineSelected(
