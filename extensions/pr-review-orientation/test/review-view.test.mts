@@ -179,9 +179,17 @@ test("DOM: Cancel discards draft so opening another line shows a blank composer,
         assert.ok(textarea2);
         assert.equal(textarea2.value, "");
 
-        // Failed Send to PR preserves editable draft and renders error status.
-        textarea2.value = "Keep on failure";
+        // Typing on one line then directly clicking a different line starts a blank composer.
+        textarea2.value = "Draft on line 4";
         textarea2.dispatchEvent(new window.Event("input", { bubbles: true }));
+        root.querySelector<HTMLButtonElement>('.patch-line[data-diff-line-index="3"] .patch-select-button')?.click();
+        const textarea3 = root.querySelector<HTMLTextAreaElement>(".inline-comment-input");
+        assert.ok(textarea3);
+        assert.equal(textarea3.value, "");
+
+        // Failed Send to PR preserves editable draft and renders error status.
+        textarea3.value = "Keep on failure";
+        textarea3.dispatchEvent(new window.Event("input", { bubbles: true }));
         const send = Array.from(root.querySelectorAll<HTMLButtonElement>(".inline-comment-actions button"))
             .find((b) => b.textContent === "Send to PR");
         assert.ok(send);

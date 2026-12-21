@@ -49,6 +49,12 @@ test.describe("Inline diff comments", () => {
         await addedLines.nth(1).click();
         await expect(textarea).toBeVisible();
         await expect(textarea).toHaveValue("");
+
+        // 4. Type text on one line, then directly click another line (without Cancel) -> blank textarea.
+        await textarea.fill("Draft on line 1");
+        await addedLines.nth(0).click();
+        await expect(textarea).toBeVisible();
+        await expect(textarea).toHaveValue("");
     });
 
     test("keeps editable draft on staging failure and disables Send to PR for mixed-side ranges", async ({ page }) => {

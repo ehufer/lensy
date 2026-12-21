@@ -177,11 +177,20 @@ export function reduceReviewViewState(state, event) {
                 diffErrors: { ...ready.diffErrors, [event.filePath]: event.message },
             }));
         case "comment-selection-set":
-            return analysisState(state, (ready) => ({
-                ...ready,
-                commentSelections: { ...ready.commentSelections, [event.filePath]: event.selection },
-                commentStatus: ready.commentStatus?.kind === "staging" ? ready.commentStatus : null,
-            }));
+            return analysisState(state, (ready) => {
+                const previous = ready.commentSelections[event.filePath];
+                const switchedTarget = Boolean(previous
+                    && (previous.anchor.diffLineIndex !== event.selection.anchor.diffLineIndex
+                        || previous.hunkIndex !== event.selection.hunkIndex));
+                return {
+                    ...ready,
+                    commentSelections: { ...ready.commentSelections, [event.filePath]: event.selection },
+                    commentDrafts: switchedTarget
+                        ? Object.fromEntries(Object.entries(ready.commentDrafts).filter(([path]) => path !== event.filePath))
+                        : ready.commentDrafts,
+                    commentStatus: ready.commentStatus?.kind === "staging" ? ready.commentStatus : null,
+                };
+            });
         case "comment-selection-cleared":
             return analysisState(state, (ready) => {
                 if (!(event.filePath in ready.commentSelections))
