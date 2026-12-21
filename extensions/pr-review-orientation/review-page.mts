@@ -8,6 +8,7 @@ const viewModules = new Map<string, URL>([
     ["/review-ui.mjs", new URL("./review-ui.mjs", import.meta.url)],
     ["/review-view-model.mjs", new URL("./review-view-model.mjs", import.meta.url)],
     ["/review-view.mjs", new URL("./review-view.mjs", import.meta.url)],
+    ["/syntax-highlighter.mjs", new URL("./syntax-highlighter.mjs", import.meta.url)],
 ]);
 
 const html = `<!doctype html>
@@ -121,14 +122,20 @@ const html = `<!doctype html>
       .syntax-string { color: #0a3069; }
       .syntax-number { color: #0550ae; }
       .syntax-keyword { color: #cf222e; }
-      .syntax-type { color: #8250df; }
+      .syntax-type { color: #953800; }
+      .syntax-function { color: #8250df; }
+      .syntax-tag { color: #116329; }
+      .syntax-attr { color: #0550ae; }
       .syntax-operator { color: #57606a; }
       @media (prefers-color-scheme: dark) {
         .syntax-comment { color: #8b949e; }
         .syntax-string { color: #a5d6ff; }
         .syntax-number { color: #79c0ff; }
         .syntax-keyword { color: #ff7b72; }
-        .syntax-type { color: #d2a8ff; }
+        .syntax-type { color: #ffa657; }
+        .syntax-function { color: #d2a8ff; }
+        .syntax-tag { color: #7ee787; }
+        .syntax-attr { color: #79c0ff; }
         .syntax-operator { color: #c9d1d9; }
       }
       .review-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }

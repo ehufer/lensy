@@ -2,7 +2,8 @@
   "name": "lensy-pr-review-orientation",
   "private": true,
   "scripts": {
-    "build:extension": "tsc --project tsconfig.json",
+    "build:highlighter": "node scripts/build-highlighter.mjs",
+    "build:extension": "npm run build:highlighter && tsc --project tsconfig.json",
     "typecheck": "tsc --project tsconfig.json --noEmit",
     "test": "npm run build:extension && node --test \"extensions/pr-review-orientation/test/*.test.mjs\"",
     "preview": "npm run build:extension && node extensions/pr-review-orientation/test/preview-server.mjs",
@@ -10,6 +11,8 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
+    "highlight.js": "^11.13.0",
     "typescript": "^5.9.3"
   }
 }

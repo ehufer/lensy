@@ -5,7 +5,7 @@ import {
     type ReviewViewModel,
     type ReviewViewState,
 } from "./review-view-model.mjs";
-import { highlightCode, parseUnifiedDiff } from "./review-diff.mjs";
+import { highlightDiffLines, parseUnifiedDiff } from "./review-diff.mjs";
 
 function element<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -157,7 +157,10 @@ function renderPatchContext(
         if (diff?.note) panel.append(element("p", "analysis-note", diff.note));
         const pre = element("pre", "patch-context");
         pre.setAttribute("aria-label", `Unified diff for ${filePath}`);
-        for (const line of parseUnifiedDiff(patch)) {
+        const lines = parseUnifiedDiff(patch);
+        const highlightedLines = highlightDiffLines(lines, filePath);
+        for (let i = 0; i < lines.length; i += 1) {
+            const line = lines[i]!;
             const row = element("span", `patch-line patch-line-${line.kind}`);
             const oldNumber = element("span", "patch-line-number", line.oldLineNumber?.toString() ?? "");
             const newNumber = element("span", "patch-line-number", line.newLineNumber?.toString() ?? "");
@@ -166,7 +169,7 @@ function renderPatchContext(
             const code = element("span", "patch-code");
             if (line.marker) code.append(element("span", "patch-marker", line.marker));
             if (line.kind === "added" || line.kind === "removed" || line.kind === "context") {
-                for (const token of highlightCode(line.text, filePath)) {
+                for (const token of highlightedLines[i] ?? []) {
                     code.append(element("span", token.kind === "plain" ? "" : `syntax-${token.kind}`, token.text));
                 }
             } else {
