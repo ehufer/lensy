@@ -150,7 +150,7 @@ export function createGitHubRepository(workingDirectory) {
             return parsed;
         return buildReviewBrief(parsed.value);
     }
-    async function loadDiff(review, filePath) {
+    async function loadFilePatches(review) {
         const target = parsePullRequestTarget(review.url);
         if (!target.ok)
             return target;
@@ -161,10 +161,13 @@ export function createGitHubRepository(workingDirectory) {
         const parsed = parseJson(output.value, "loading pull request patches");
         if (!parsed.ok)
             return parsed;
-        const patches = parseApiPatches(parsed.value);
+        return parseApiPatches(parsed.value);
+    }
+    async function loadDiff(review, filePath) {
+        const patches = await loadFilePatches(review);
         if (!patches.ok)
             return patches;
         return buildDiffContext(review, filePath, patches.value);
     }
-    return { loadReview, loadDiff };
+    return { loadReview, loadFilePatches, loadDiff };
 }

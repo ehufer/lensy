@@ -1,0 +1,227 @@
+{
+  "review": {
+    "title": "Protect token refresh against hung and interrupted exchanges",
+    "number": 15360,
+    "url": "https://github.com/cli/cli/pull/15360",
+    "stateLabel": "MERGED",
+    "author": "babakks",
+    "baseRefName": "trunk",
+    "headRefName": "babakks/harden-token-refresh",
+    "description": "Related to #14844\n\n### Description\n\nWhen a user signs in with an expiring token, gh refreshes it shortly before it expires by exchanging the refresh token for a new pair. The server rotates the refresh token on every exchange, so the old one stops working right away. If gh exits after the exchange but before the renewed credential is stored, the stored credential becomes unusable and the user has to sign in again. Refreshes are serialized across processes by a lock file, and other gh processes wait up to 60 seconds for it.\n\nThis PR makes that window harder to hit in three ways.\n\n**Termination signals are ignored during the exchange.** From the moment the refresh token is sent until the refresh finishes, gh ignores SIGINT, SIGTERM and SIGHUP. The first signal prints this line to stderr:\n\n```\n! Ignoring interrupts until a token refresh finishes, so the stored credential is not lost.\n```\n\nWaiting for the refresh lock stays interruptible, since nothing is lost by exiting then. Signals received during the exchange are dropped rather than replayed afterwards, so the command carries on normally once the refresh is done.\n\nSIGPIPE is held for the same window, so if stderr is a pipe whose reader has already gone away, writing the notice fails quietly instead of killing gh before the renewed credential is stored.\n\n**The exchange request has a timeout.** Since gh can no longer be interrupted during the exchange, a hung request needs another way out. The exchange is now capped at 2 minutes. A timeout is treated like any other transient refresh failure: gh keeps the current credential and shows a warning.\n\n**A lock timeout no longer races a stuck refresh.** When another process holds the lock for longer than 60 seconds, it is most likely stuck in its own exchange of the same refresh token. Spending that token again could only race it. If the current access token is still valid for more than 2 minutes, gh now keeps using it instead of refreshing. A token closer to expiry is still refreshed, so gh keeps working if the lock holder never finishes.\n\n### How did you test this change?\n\nI built gh from this branch (debug build) and ran `gh auth token -h localhost:<port>` against a local TLS server standing in for the OAuth token endpoint. Each run used its own `GH_CONFIG_DIR` with an expired refreshable token (`gho_old`, `ghr_old`) stored in `hosts.yml`.\n\n- **Normal refresh:** with the server answering right away, gh printed `gho_new0`, exited with 0 and stored the new access and refresh tokens.\n- **Signals during the exchange:** with the server holding the exchange open for 4 seconds, I sent SIGINT, SIGTERM and SIGHUP (one per run) to gh while the request was in flight. Each time, gh printed the notice once, waited for the response, printed `gho_new0`, exited with 0 and stored the new tokens.\n- **Closed stderr:** I repeated the SIGTERM run with gh's stderr pipe closed by the caller first. Before this was handled, writing the notice killed gh with SIGPIPE and left `gho_old`, `ghr_old` stored. Now the exchange completes and `gho_new0`, `ghr_new0` are stored. gh is still killed by SIGPIPE afterwards, when `gh auth token` prints its own expiry warning to the closed stderr, which is the usual behaviour of any gh command in that situation.\n- **Control:** I repeated the SIGTERM run with the v2.107.0 release. It was terminated right away (exit code 143) and the stored credential was left as `gho_old`, `ghr_old`, even though the server had already received the refresh token.\n- **Waiting for the lock:** while one gh held the lock during a 6 second exchange, I started a second gh and sent it SIGTERM. It exited right away (exit code 143). The first one finished normally and stored the new tokens.\n- **Exchange timeout:** with the server holding the exchange for 150 seconds, gh gave up after 120 seconds, printed the current token `gho_old`, exited with 0 and kept the stored credential unchanged.\n\nNotice printed on the first signal:\n\n```\n! Ignoring interrupts until a token refresh finishes, so the stored credential is not lost.\n```\n\nWarning printed after the timeout:\n\n```\n! Could not refresh the token of account alice on localhost:8461: the token refresh request timed out: Post \"https://localhost:8461/login/oauth/access_token\": context deadline exceeded (Client.Timeout exceeded while awaiting headers). The token has expired or is about to expire, so requests may fail until a refresh succeeds.\n```\n\n### Key points\n\n- Captured signals are dropped, not replayed after the refresh. Replaying them would make the command exit halfway through, possibly skipping cleanup that runs later. Keeping it simple avoids that.\n- The exchange timeout is longer than the 60 second lock timeout on purpose, so it only cuts off an exchange that is truly stuck. The lock timeout handling above covers waiting processes in the meantime.\n- SIGKILL cannot be caught, and on Windows closing the console window, logging off or shutting down still terminates gh. This change does not protect against those.\n- The exchange uses a copy of the configured HTTP client with its timeout capped, so the cap does not leak to other users of that client.\n- `gh run watch` and other commands that use the alternate screen buffer register their own SIGINT handler, which exits gh. This change does not suppress that handler, so an interrupt during a refresh in those commands can still exit gh.\n\n### Notes for reviewers\n\nThe PR has two commits:\n\n1. The exchange timeout in `internal/authflow/refresh.go`, and the lock timeout handling in `refreshCredentialForUser` in `internal/config/refreshable.go`.\n2. The signal handling: `ignoreTerminationSignals` at the end of `internal/config/refreshable.go`, its call in `refreshCredentialForUser`, and the new `SetErrOut` on `AuthConfig`, which the factory uses to pass stderr in for the notice.\n\n### Authorship and follow-up\n\nWho wrote this:\n\n- [ ] A human wrote it.\n- [x] An agent wrote it under close human direction.\n- [ ] An agent wrote it independently, and no human has guided the implementation beyond the initial prompt.\n\nWho answers review comments:\n\n- [x] @babakks will read and reply directly.\n- [ ] An agent will draft replies and @babakks will read them before they are posted.\n- [ ] Nobody has explicitly committed to replying.",
+    "additions": 388,
+    "deletions": 16,
+    "changedFiles": 10,
+    "files": [
+      {
+        "path": "internal/authflow/refresh_test.go",
+        "changeType": "MODIFIED",
+        "additions": 24,
+        "deletions": 0,
+        "diffUrl": "https://github.com/cli/cli/pull/15360/files#diff-4643cfd739e7c6688fcbe3ca539a64b8590c0639151546e6c2a45f68794a83f8"
+      },
+      {
+        "path": "internal/authflow/refresh.go",
+        "changeType": "MODIFIED",
+        "additions": 24,
+        "deletions": 6,
+        "diffUrl": "https://github.com/cli/cli/pull/15360/files#diff-2ee1012538f82ae0ca3211cbba2bc72b366f1b72e6fb0d80c7ace6aeec91a138"
+      },
+      {
+        "path": "internal/config/config.go",
+        "changeType": "MODIFIED",
+        "additions": 11,
+        "deletions": 0,
+        "diffUrl": "https://github.com/cli/cli/pull/15360/files#diff-54c7c1af5fa8d5db4dc49f0e8e80e93ba2b1183ba4d5c9e2e5729e6deae6a3cd"
+      },
+      {
+        "path": "internal/config/refreshable_telemetry_test.go",
+        "changeType": "MODIFIED",
+        "additions": 13,
+        "deletions": 0,
+        "diffUrl": "https://github.com/cli/cli/pull/15360/files#diff-e618ee1e113fbd984b8d9d148b39ed4e9727c567808b0a1ea7f1fec5e3069bc5"
+      },
+      {
+        "path": "internal/config/refreshable_telemetry.go",
+        "changeType": "MODIFIED",
+        "additions": 3,
+        "deletions": 0,
+        "diffUrl": "https://github.com/cli/cli/pull/15360/files#diff-4291261ff8a7b23c91bfebd8af5b79646cc29d292c246442031ce0405684502b"
+      },
+      {
+        "path": "internal/config/refreshable_test.go",
+        "changeType": "MODIFIED",
+        "additions": 218,
+        "deletions": 0,
+        "diffUrl": "https://github.com/cli/cli/pull/15360/files#diff-676d50c5847849238a087d3ddc6fde590ff94601a86d2cb96936b3658841d2b7"
+      },
+      {
+        "path": "internal/config/refreshable.go",
+        "changeType": "MODIFIED",
+        "additions": 73,
+        "deletions": 3,
+        "diffUrl": "https://github.com/cli/cli/pull/15360/files#diff-08280b9d705a080599698bcbceb631f2e35903e1c975c20c152ec15d952375d7"
+      },
+      {
+        "path": "internal/gh/gh.go",
+        "changeType": "MODIFIED",
+        "additions": 6,
+        "deletions": 0,
+        "diffUrl": "https://github.com/cli/cli/pull/15360/files#diff-42fdba487ac59d75d9ad4c771b1c32e774827af9d72dfdc68d5fa612d24113d3"
+      },
+      {
+        "path": "pkg/cmd/factory/default_test.go",
+        "changeType": "MODIFIED",
+        "additions": 11,
+        "deletions": 5,
+        "diffUrl": "https://github.com/cli/cli/pull/15360/files#diff-563510ead0c9cc11e865d8473014d7edb9c65bb1d8cf3b910b162191b18aa4fb"
+      },
+      {
+        "path": "pkg/cmd/factory/default.go",
+        "changeType": "MODIFIED",
+        "additions": 5,
+        "deletions": 2,
+        "diffUrl": "https://github.com/cli/cli/pull/15360/files#diff-cd947847f830f7a9e26366e15f74794df6937388a36f41146a1ba7d987d0efd7"
+      }
+    ],
+    "changeMap": [
+      {
+        "name": "internal",
+        "files": 8,
+        "additions": 372,
+        "deletions": 9
+      },
+      {
+        "name": "pkg",
+        "files": 2,
+        "additions": 16,
+        "deletions": 7
+      }
+    ],
+    "heuristicReviewPrompts": [
+      {
+        "title": "No test/spec paths appear in the changed files",
+        "detail": "Check whether focused coverage is appropriate for the behavior being changed."
+      }
+    ]
+  },
+  "files": [
+    {
+      "filename": "internal/authflow/refresh.go",
+      "patch": "@@ -3,6 +3,7 @@ package authflow\n import (\n \t\"errors\"\n \t\"fmt\"\n+\t\"net\"\n \t\"net/http\"\n \t\"time\"\n \n@@ -18,6 +19,10 @@ import (\n // the anchor and assert the computed expiry deterministically.\n var timeNow = time.Now\n \n+// refreshExchangeTimeout bounds the token exchange request, including reading the response. gh ignores termination\n+// signals during the exchange, so this is what ends a hung one. It is a package variable so tests can shorten it.\n+var refreshExchangeTimeout = 2 * time.Minute\n+\n // TokenRefresher exchanges a refresh token for a renewed credential against a host's OAuth token endpoint. It performs\n // only the token endpoint request and response parsing; deciding when to refresh and serializing concurrent refreshes\n // are the caller's responsibility, per the gh.TokenRefresher contract.\n@@ -53,12 +58,7 @@ func (r *TokenRefresher) Refresh(refreshToken, hostname string) (gh.RefreshableC\n \t\tClientID:     r.clientID,\n \t\tClientSecret: r.clientSecret,\n \t\tRefreshToken: refreshToken,\n-\t}\n-\t// Only set HTTPClient when we actually have one. RefreshOptions.HTTPClient is an interface, so assigning a nil\n-\t// *http.Client would store a non-nil typed nil that defeats the library's own http.DefaultClient fallback and\n-\t// panics when the request is made.\n-\tif r.httpClient != nil {\n-\t\topts.HTTPClient = r.httpClient\n+\t\tHTTPClient:   r.exchangeClient(),\n \t}\n \n \t// Anchor the token lifetime to the instant just before the exchange. The server reports expires_in relative to\n@@ -72,12 +72,30 @@ func (r *TokenRefresher) Refresh(refreshToken, hostname string) (gh.RefreshableC\n \t\tif errors.Is(err, oauth.ErrRefreshTokenInvalid) {\n \t\t\treturn gh.RefreshableCredential{}, fmt.Errorf(\"%w: %w\", gh.ErrRefreshTokenInvalid, err)\n \t\t}\n+\t\tif netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {\n+\t\t\treturn gh.RefreshableCredential{}, fmt.Errorf(\"the token refresh request timed out: %w\", err)\n+\t\t}\n \t\treturn gh.RefreshableCredential{}, err\n \t}\n \n \treturn refreshableCredentialFromAccessToken(token, requestedAt), nil\n }\n \n+// exchangeClient returns the client for the token exchange: a copy of the configured client, or a default one, whose\n+// timeout is capped at refreshExchangeTimeout. The configured client is copied so the cap does not leak to its other\n+// users.\n+func (r *TokenRefresher) exchangeClient() *http.Client {\n+\tclient := &http.Client{}\n+\tif r.httpClient != nil {\n+\t\tcopied := *r.httpClient\n+\t\tclient = &copied\n+\t}\n+\tif client.Timeout == 0 || client.Timeout > refreshExchangeTimeout {\n+\t\tclient.Timeout = refreshExchangeTimeout\n+\t}\n+\treturn client\n+}\n+\n // refreshableCredentialFromAccessToken projects an OAuth access token onto gh.RefreshableCredential. It derives each\n // absolute expiry by adding the server-reported lifetime (ExpiresIn) to requestedAt, the instant the exchange was\n // initiated, rather than trusting any absolute time from the OAuth library. Because requestedAt is at or before the"
+    },
+    {
+      "filename": "internal/authflow/refresh_test.go",
+      "patch": "@@ -126,6 +126,30 @@ func TestTokenRefresherRefreshRejected(t *testing.T) {\n \trequire.ErrorIs(t, err, oauth.ErrRefreshTokenInvalid)\n }\n \n+// hangingRoundTripper never answers, so only the client's timeout can end the request.\n+type hangingRoundTripper struct{}\n+\n+func (hangingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {\n+\t<-req.Context().Done()\n+\treturn nil, req.Context().Err()\n+}\n+\n+func TestTokenRefresherRefreshTimesOut(t *testing.T) {\n+\toriginal := refreshExchangeTimeout\n+\trefreshExchangeTimeout = 50 * time.Millisecond\n+\tt.Cleanup(func() { refreshExchangeTimeout = original })\n+\n+\t// A configured client with a longer timeout is capped, without changing the client itself.\n+\tclient := &http.Client{Transport: hangingRoundTripper{}, Timeout: time.Hour}\n+\trefresher := NewTokenRefresher(client)\n+\n+\t_, err := refresher.Refresh(\"ghr_OLD\", \"github.com\")\n+\n+\trequire.ErrorContains(t, err, \"the token refresh request timed out\")\n+\trequire.NotErrorIs(t, err, gh.ErrRefreshTokenInvalid)\n+\trequire.Equal(t, time.Hour, client.Timeout)\n+}\n+\n func TestAuthResultFromToken(t *testing.T) {\n \t// Production anchors the lifetime at timeNow().UTC(), so mirror that with a UTC anchor here.\n \trequestedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)"
+    },
+    {
+      "filename": "internal/config/config.go",
+      "patch": "@@ -4,6 +4,7 @@ import (\n \t\"context\"\n \t\"errors\"\n \t\"fmt\"\n+\t\"io\"\n \t\"os\"\n \t\"path/filepath\"\n \t\"slices\"\n@@ -287,6 +288,9 @@ type AuthConfig struct {\n \t// telemetryCommand is the command path reported with token refresh attempts. It is stored atomically because a\n \t// background goroutine, such as the update check, may refresh a token while the command is still being resolved.\n \ttelemetryCommand atomic.Pointer[string]\n+\t// errOut receives messages the user must see while a command is still running, such as a notice that an interrupt\n+\t// is ignored during a token refresh. It is nil until SetErrOut is called, in which case they are dropped.\n+\terrOut io.Writer\n }\n \n // Warnings returns the deduplicated warnings recorded so far in this process, such as a skipped token refresh, in the\n@@ -318,6 +322,13 @@ func (c *AuthConfig) SetTelemetryRecorder(recorder ghtelemetry.InvocationRecorde\n \tc.telemetry = recorder\n }\n \n+// SetErrOut supplies the writer for messages the user must see while a command is still running, such as a notice\n+// that interrupts are ignored during a token refresh. Because Authentication returns a single shared\n+// AuthConfig, a writer set once remains available to every later caller.\n+func (c *AuthConfig) SetErrOut(w io.Writer) {\n+\tc.errOut = w\n+}\n+\n // SetTelemetryCommand sets the command reported with token refresh attempts, such as \"gh auth token\". Callers must\n // not pass user-defined names, like those of extensions or aliases.\n func (c *AuthConfig) SetTelemetryCommand(command string) {"
+    },
+    {
+      "filename": "internal/config/refreshable.go",
+      "patch": "@@ -5,8 +5,10 @@ import (\n \t\"encoding/json\"\n \t\"errors\"\n \t\"fmt\"\n+\t\"io\"\n \t\"io/fs\"\n \t\"os\"\n+\t\"os/signal\"\n \t\"path/filepath\"\n \t\"strconv\"\n \t\"syscall\"\n@@ -383,10 +385,22 @@ func (c *AuthConfig) setRefreshableInConfig(hostname, username string, credentia\n // on the verge of expiring is renewed before it can fail an in-flight request.\n const refreshExpiryLeeway = 10 * time.Minute\n \n+// lockTimeoutRefreshLeeway is how close to expiry an access token must be for gh to refresh it after timing out on the\n+// refresh lock. A lock held that long most likely belongs to a process stuck in its own exchange of the same refresh\n+// token, so a token that is still valid for longer is used as is rather than spending the refresh token a second time.\n+// A token closer to expiry is still refreshed, so gh keeps working when the lock holder never finishes.\n+const lockTimeoutRefreshLeeway = 2 * time.Minute\n+\n // accessTokenNeedsRefresh reports whether the credential's access token has expired or falls within refreshExpiryLeeway\n // of expiring as of now. A credential with no recorded expiry is treated as needing a refresh, since gh cannot prove\n // the token is still valid. A debug lifetime override is anchored at the token's original issuance.\n func accessTokenNeedsRefresh(credential gh.Credential, now time.Time) bool {\n+\treturn accessTokenExpiresWithin(credential, now, refreshExpiryLeeway)\n+}\n+\n+// accessTokenExpiresWithin reports whether the credential's access token has expired or expires within leeway of now,\n+// following the rules of accessTokenNeedsRefresh.\n+func accessTokenExpiresWithin(credential gh.Credential, now time.Time, leeway time.Duration) bool {\n \tif credential.ExpiresAt == nil {\n \t\treturn true\n \t}\n@@ -395,7 +409,7 @@ func accessTokenNeedsRefresh(credential gh.Credential, now time.Time) bool {\n \t\tissuedAt := credential.ExpiresAt.Add(-time.Duration(credential.ExpiresIn) * time.Second)\n \t\texpiresAt = issuedAt.Add(lifetime)\n \t}\n-\treturn !now.Add(refreshExpiryLeeway).Before(expiresAt)\n+\treturn !now.Add(leeway).Before(expiresAt)\n }\n \n // simulateRefreshTokenExpired simulates refresh token expiry when a debug lifetime override is set.\n@@ -426,8 +440,9 @@ func credentialFromRefreshable(renewed gh.RefreshableCredential, source string)\n \n // refreshCredentialForUser renews the given refreshable credential when its access token is expiring and persists the\n // renewal to the same storage the credential already lives in. The caller supplies the already-resolved credential. It\n-// returns the credential to use and the outcome: RefreshStatusUnnecessary when the token is still valid or another\n-// process replaced the stored credential (see credentialRotatedByPeer), RefreshStatusInapplicable when no refresher is\n+// returns the credential to use and the outcome: RefreshStatusUnnecessary when the token is still valid, another\n+// process replaced the stored credential (see credentialRotatedByPeer), or the refresh lock timed out while the token\n+// remains valid beyond lockTimeoutRefreshLeeway, RefreshStatusInapplicable when no refresher is\n // configured, RefreshStatusExpired when the server rejected the refresh token and no replacement was stored (in which\n // case the user's stored credential is removed so re-authentication is required), RefreshStatusFailed\n // when the exchange or persistence fails for a transient reason, RefreshStatusSkipped when the refresh lock file is\n@@ -451,6 +466,8 @@ func (c *AuthConfig) refreshCredentialForUser(hostname, username string, credent\n \t\tstorage:      refreshStorageUnknown,\n \t\tstorageError: refreshStorageErrorNone,\n \t}\n+\treleaseSignals := func() {}\n+\tdefer func() { releaseSignals() }()\n \tdefer func() { c.recordRefreshAttempt(hostname, attempt) }()\n \tstarted := time.Now()\n \n@@ -490,6 +507,15 @@ func (c *AuthConfig) refreshCredentialForUser(hostname, username string, credent\n \t\t\tstatus = gh.RefreshStatusUnnecessary\n \t\t\treturn nil\n \t\t}\n+\t\t// A lock held past refreshLockTimeout most likely belongs to a process stuck in its own exchange of this refresh\n+\t\t// token. Spending it again could only race that process, so keep presenting a token that is still valid for a\n+\t\t// while. See lockTimeoutRefreshLeeway.\n+\t\tif errors.Is(lockErr, flock.ErrTimeout) && !accessTokenExpiresWithin(current, timeNow(), lockTimeoutRefreshLeeway) {\n+\t\t\tattempt.outcome = refreshOutcomeLockTimeoutSkipped\n+\t\t\tresult = current\n+\t\t\tstatus = gh.RefreshStatusUnnecessary\n+\t\t\treturn nil\n+\t\t}\n \t\t// A lock file we are not allowed to create means the state directory is not writable, as in a sandbox that\n \t\t// mounts it read-only. The refreshed credential could then most likely not be persisted either, yet the\n \t\t// server would already have rotated the refresh token, leaving the stored credential unusable. So do not\n@@ -547,6 +573,9 @@ func (c *AuthConfig) refreshCredentialForUser(hostname, username string, credent\n \t\t\t\tusername, hostname, storageKind, err))\n \t\t\treturn fmt.Errorf(\"skipped token refresh because the credential could not be stored: %w\", err)\n \t\t}\n+\t\t// From here on the refresh token may be spent, so a renewed credential must be stored before gh exits. Waiting\n+\t\t// for the lock stays interruptible, since nothing is lost by exiting then.\n+\t\treleaseSignals = ignoreTerminationSignals(c.errOut)\n \t\tc.appendRefreshLog(refreshLogEntry{Event: refreshLogEventExchangeStart})\n \t\texchangeStarted := time.Now()\n \t\trenewed, err := c.refresher.Refresh(current.RefreshToken, hostname)\n@@ -909,3 +938,44 @@ func isKeyNotFound(err error) bool {\n \tvar keyNotFound *ghConfig.KeyNotFoundError\n \treturn errors.As(err, &keyNotFound)\n }\n+\n+var (\n+\tnotifySignals = signal.Notify\n+\tstopSignals   = signal.Stop\n+)\n+\n+// ignoreTerminationSignals ignores SIGINT, SIGTERM and SIGHUP until release is called, so killing gh or closing its\n+// terminal in the middle of a token exchange does not discard a renewed credential the server has already committed to\n+// by rotating the refresh token. The exchange timeout in internal/authflow and the storage timeouts bound how long that\n+// lasts. The first signal prints a notice to notice, unless it is nil. Signals that cannot be caught, such as SIGKILL, are unaffected.\n+//\n+// SIGPIPE is held too, so writing the notice or anything else to a stderr or stdout whose reader has gone away fails\n+// instead of killing gh. Go only does that for unhandled SIGPIPE on those file descriptors.\n+//\n+// This is deliberately kept simple for now: captured signals are dropped rather than replayed after release, to avoid\n+// unexpected behaviour such as exiting halfway through a command, and to avoid breaking deferred actions that may be\n+// added in the future.\n+func ignoreTerminationSignals(notice io.Writer) (release func()) {\n+\tch := make(chan os.Signal, 1)\n+\tdone := make(chan struct{})\n+\tstopped := make(chan struct{})\n+\tpipeCh := make(chan os.Signal, 1)\n+\tnotifySignals(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)\n+\tnotifySignals(pipeCh, syscall.SIGPIPE)\n+\tgo func() {\n+\t\tdefer close(stopped)\n+\t\tselect {\n+\t\tcase <-ch:\n+\t\t\tif notice != nil {\n+\t\t\t\tfmt.Fprintln(notice, \"! Ignoring interrupts until a token refresh finishes, so the stored credential is not lost.\")\n+\t\t\t}\n+\t\tcase <-done:\n+\t\t}\n+\t}()\n+\treturn func() {\n+\t\tstopSignals(ch)\n+\t\tstopSignals(pipeCh)\n+\t\tclose(done)\n+\t\t<-stopped\n+\t}\n+}"
+    },
+    {
+      "filename": "internal/config/refreshable_telemetry.go",
+      "patch": "@@ -42,6 +42,9 @@ const (\n \trefreshOutcomePersistFailed = \"persist_failed\"\n \t// refreshOutcomeSkipped means gh did not attempt the exchange because the lock file was inaccessible.\n \trefreshOutcomeSkipped = \"skipped\"\n+\t// refreshOutcomeLockTimeoutSkipped means gh timed out waiting for the refresh lock and did not attempt the exchange,\n+\t// because the access token was still valid beyond lockTimeoutRefreshLeeway.\n+\trefreshOutcomeLockTimeoutSkipped = \"lock_timeout_skipped\"\n \t// refreshOutcomeStorageUnwritable means gh did not attempt the exchange because a write check on the storage that\n \t// holds the credential failed, so a renewed credential could most likely not be stored.\n \trefreshOutcomeStorageUnwritable = \"storage_unwritable\""
+    },
+    {
+      "filename": "internal/config/refreshable_telemetry_test.go",
+      "patch": "@@ -96,6 +96,19 @@ func TestRefreshTelemetry(t *testing.T) {\n \t\t\twantLock:    \"timeout\",\n \t\t\twantStorage: \"keyring\",\n \t\t},\n+\t\t{\n+\t\t\tname:    \"kept a token that is not about to expire after a lock timeout\",\n+\t\t\tsecure:  true,\n+\t\t\tlockErr: flock.ErrTimeout,\n+\t\t\twhileLock: func(t *testing.T) {\n+\t\t\t\tsoon := time.Now().Add(5 * time.Minute)\n+\t\t\t\tsetRefreshableKeyring(t, host, user, gh.Credential{Token: \"old-access\", RefreshToken: \"old-refresh\", ExpiresAt: &soon})\n+\t\t\t},\n+\t\t\trefresher:   func(*testing.T) gh.TokenRefresher { return renewingRefresher() },\n+\t\t\twantOutcome: \"lock_timeout_skipped\",\n+\t\t\twantLock:    \"timeout\",\n+\t\t\twantStorage: \"keyring\",\n+\t\t},\n \t\t{\n \t\t\tname:   \"rejected and adopted the peer's credential\",\n \t\t\tsecure: true,"
+    },
+    {
+      "filename": "internal/config/refreshable_test.go",
+      "patch": "@@ -2,6 +2,7 @@ package config\n \n import (\n \t\"bufio\"\n+\t\"bytes\"\n \t\"context\"\n \t\"encoding/json\"\n \t\"errors\"\n@@ -11,6 +12,8 @@ import (\n \t\"os\"\n \t\"os/exec\"\n \t\"path/filepath\"\n+\t\"runtime\"\n+\t\"strings\"\n \t\"sync\"\n \t\"sync/atomic\"\n \t\"syscall\"\n@@ -1374,6 +1377,64 @@ func TestActiveTokenWithRefresh(t *testing.T) {\n \t\t}\n \t})\n \n+\tt.Run(\"after a lock timeout, keeps a token that is not about to expire\", func(t *testing.T) {\n+\t\tauthCfg := newTestAuthConfig(t)\n+\t\tauthCfg.acquireRefreshLock = func(ctx context.Context, path string) (func(), error) {\n+\t\t\treturn nil, flock.ErrTimeout\n+\t\t}\n+\t\trefresher := renewingRefresher()\n+\t\tauthCfg.SetTokenRefresher(refresher)\n+\t\tloginRefreshableWithExpiry(t, authCfg, host, user, \"old-access\", \"old-refresh\", time.Now().Add(5*time.Minute), false)\n+\n+\t\tcredential, status, err := authCfg.ActiveTokenWithRefresh(host)\n+\n+\t\trequire.NoError(t, err)\n+\t\trequire.Equal(t, gh.RefreshStatusUnnecessary, status)\n+\t\trequire.Equal(t, \"old-access\", credential.Token)\n+\t\trequire.Empty(t, refresher.RefreshCalls())\n+\t\trequire.Empty(t, authCfg.Warnings())\n+\t})\n+\n+\tt.Run(\"after a lock timeout, refreshes a token that is about to expire\", func(t *testing.T) {\n+\t\tauthCfg := newTestAuthConfig(t)\n+\t\tauthCfg.acquireRefreshLock = func(ctx context.Context, path string) (func(), error) {\n+\t\t\treturn nil, flock.ErrTimeout\n+\t\t}\n+\t\trefresher := renewingRefresher()\n+\t\tauthCfg.SetTokenRefresher(refresher)\n+\t\tloginRefreshableWithExpiry(t, authCfg, host, user, \"old-access\", \"old-refresh\", time.Now().Add(time.Minute), false)\n+\n+\t\tcredential, status, err := authCfg.ActiveTokenWithRefresh(host)\n+\n+\t\trequire.NoError(t, err)\n+\t\trequire.Equal(t, gh.RefreshStatusDone, status)\n+\t\trequire.Equal(t, \"new-access\", credential.Token)\n+\t\trequire.Len(t, refresher.RefreshCalls(), 1)\n+\t})\n+\n+\tt.Run(\"swallows a signal received during the exchange and stores the refresh\", func(t *testing.T) {\n+\t\tauthCfg := newTestAuthConfig(t)\n+\t\tsignals := stubTerminationSignals(t)\n+\t\tauthCfg.SetErrOut(signals)\n+\t\trenewing := renewingRefresher()\n+\t\trefresher := &ghmock.TokenRefresherMock{\n+\t\t\tRefreshFunc: func(refreshToken string, hostname string) (gh.RefreshableCredential, error) {\n+\t\t\t\tsignals.send(t, os.Interrupt)\n+\t\t\t\trequire.Eventually(t, func() bool { return signals.noticeText() != \"\" }, time.Second, time.Millisecond)\n+\t\t\t\treturn renewing.Refresh(refreshToken, hostname)\n+\t\t\t},\n+\t\t}\n+\t\tauthCfg.SetTokenRefresher(refresher)\n+\t\tloginRefreshableWithExpiry(t, authCfg, host, user, \"old-access\", \"old-refresh\", time.Now().Add(-time.Hour), false)\n+\n+\t\t_, status, err := authCfg.ActiveTokenWithRefresh(host)\n+\n+\t\trequire.NoError(t, err)\n+\t\trequire.Equal(t, gh.RefreshStatusDone, status)\n+\t\trequire.False(t, signals.subscribed())\n+\t\trequire.Equal(t, \"new-access\", authCfg.ActiveToken(host).Token)\n+\t})\n+\n \tt.Run(\"cannot refresh when no refresher is configured\", func(t *testing.T) {\n \t\tauthCfg := newTestAuthConfig(t)\n \t\tloginRefreshableWithExpiry(t, authCfg, host, user, \"old-access\", \"old-refresh\", time.Now().Add(-time.Hour), false)\n@@ -1558,3 +1619,160 @@ func TestTokenForUserWithRefresh(t *testing.T) {\n \t\trequire.Empty(t, credential.Token)\n \t})\n }\n+\n+// fakeTerminationSignals stands in for the process's signal handling and the notice writer, so tests can deliver\n+// signals to ignoreTerminationSignals and observe what it prints.\n+type fakeTerminationSignals struct {\n+\tmu     sync.Mutex\n+\tsubs   map[os.Signal]chan<- os.Signal\n+\tnotice bytes.Buffer\n+}\n+\n+// stubTerminationSignals replaces the process's signal handling with a fake for the duration of the test.\n+func stubTerminationSignals(t *testing.T) *fakeTerminationSignals {\n+\tt.Helper()\n+\tf := &fakeTerminationSignals{subs: map[os.Signal]chan<- os.Signal{}}\n+\torigNotify, origStop := notifySignals, stopSignals\n+\tt.Cleanup(func() { notifySignals, stopSignals = origNotify, origStop })\n+\tnotifySignals = func(c chan<- os.Signal, sigs ...os.Signal) {\n+\t\tf.mu.Lock()\n+\t\tdefer f.mu.Unlock()\n+\t\tfor _, sig := range sigs {\n+\t\t\tf.subs[sig] = c\n+\t\t}\n+\t}\n+\tstopSignals = func(c chan<- os.Signal) {\n+\t\tf.mu.Lock()\n+\t\tdefer f.mu.Unlock()\n+\t\tfor sig, sub := range f.subs {\n+\t\t\tif sub == c {\n+\t\t\t\tdelete(f.subs, sig)\n+\t\t\t}\n+\t\t}\n+\t}\n+\treturn f\n+}\n+\n+func (f *fakeTerminationSignals) Write(p []byte) (int, error) {\n+\tf.mu.Lock()\n+\tdefer f.mu.Unlock()\n+\treturn f.notice.Write(p)\n+}\n+\n+// send delivers sig like signal.Notify does, dropping it when the channel is full.\n+func (f *fakeTerminationSignals) send(t *testing.T, sig os.Signal) {\n+\tt.Helper()\n+\tf.mu.Lock()\n+\tch := f.subs[sig]\n+\tf.mu.Unlock()\n+\trequire.NotNil(t, ch, \"%v is not being ignored\", sig)\n+\tselect {\n+\tcase ch <- sig:\n+\tdefault:\n+\t}\n+}\n+\n+// drained reports whether every delivered signal has been read.\n+func (f *fakeTerminationSignals) drained() bool {\n+\tf.mu.Lock()\n+\tdefer f.mu.Unlock()\n+\tfor _, ch := range f.subs {\n+\t\tif len(ch) > 0 {\n+\t\t\treturn false\n+\t\t}\n+\t}\n+\treturn true\n+}\n+\n+func (f *fakeTerminationSignals) subscribed() bool {\n+\tf.mu.Lock()\n+\tdefer f.mu.Unlock()\n+\treturn len(f.subs) > 0\n+}\n+\n+func (f *fakeTerminationSignals) noticeText() string {\n+\tf.mu.Lock()\n+\tdefer f.mu.Unlock()\n+\treturn f.notice.String()\n+}\n+\n+func TestIgnoreTerminationSignals(t *testing.T) {\n+\tt.Run(\"ignores every signal with a single notice\", func(t *testing.T) {\n+\t\tf := stubTerminationSignals(t)\n+\t\trelease := ignoreTerminationSignals(f)\n+\n+\t\tf.send(t, os.Interrupt)\n+\t\trequire.Eventually(t, func() bool { return f.noticeText() != \"\" }, time.Second, time.Millisecond)\n+\t\tf.send(t, syscall.SIGTERM)\n+\t\tf.send(t, syscall.SIGHUP)\n+\t\tf.send(t, os.Interrupt)\n+\t\trelease()\n+\n+\t\trequire.False(t, f.subscribed())\n+\t\trequire.Equal(t, 1, strings.Count(f.noticeText(), \"Ignoring interrupts until a token refresh finishes\"))\n+\t})\n+\n+\tt.Run(\"prints nothing without a signal\", func(t *testing.T) {\n+\t\tf := stubTerminationSignals(t)\n+\t\trelease := ignoreTerminationSignals(f)\n+\n+\t\trelease()\n+\n+\t\trequire.False(t, f.subscribed())\n+\t\trequire.Empty(t, f.noticeText())\n+\t})\n+\n+\tt.Run(\"holds SIGPIPE without a notice\", func(t *testing.T) {\n+\t\tf := stubTerminationSignals(t)\n+\t\trelease := ignoreTerminationSignals(f)\n+\n+\t\tf.send(t, syscall.SIGPIPE)\n+\t\trelease()\n+\n+\t\trequire.False(t, f.subscribed())\n+\t\trequire.Empty(t, f.noticeText())\n+\t})\n+\n+\tt.Run(\"ignores a signal without a notice writer\", func(t *testing.T) {\n+\t\tf := stubTerminationSignals(t)\n+\t\trelease := ignoreTerminationSignals(nil)\n+\n+\t\tf.send(t, os.Interrupt)\n+\t\trequire.Eventually(t, f.drained, time.Second, time.Millisecond)\n+\t\trelease()\n+\n+\t\trequire.False(t, f.subscribed())\n+\t})\n+}\n+\n+func TestIgnoreTerminationSignalsSurvivesClosedStderr(t *testing.T) {\n+\tif os.Getenv(\"GH_TEST_CLOSED_STDERR_HELPER\") == \"1\" {\n+\t\trelease := ignoreTerminationSignals(os.Stderr)\n+\t\tself, err := os.FindProcess(os.Getpid())\n+\t\tif err != nil {\n+\t\t\tos.Exit(2)\n+\t\t}\n+\t\t_ = self.Signal(syscall.SIGTERM)\n+\t\ttime.Sleep(200 * time.Millisecond)\n+\t\tfmt.Fprintln(os.Stderr, \"written to a closed pipe\")\n+\t\trelease()\n+\t\tfmt.Println(\"survived\")\n+\t\tos.Exit(0)\n+\t}\n+\tif runtime.GOOS == \"windows\" {\n+\t\tt.Skip(\"SIGPIPE and SIGTERM delivery are Unix only\")\n+\t}\n+\n+\tstderrReader, stderrWriter, err := os.Pipe()\n+\trequire.NoError(t, err)\n+\trequire.NoError(t, stderrReader.Close())\n+\tdefer stderrWriter.Close()\n+\n+\tcmd := exec.Command(os.Args[0], \"-test.run=^TestIgnoreTerminationSignalsSurvivesClosedStderr$\")\n+\tcmd.Env = append(os.Environ(), \"GH_TEST_CLOSED_STDERR_HELPER=1\")\n+\tcmd.Stderr = stderrWriter\n+\tout, err := cmd.Output()\n+\n+\trequire.NoError(t, err)\n+\trequire.Equal(t, \"survived\\n\", string(out))\n+}"
+    },
+    {
+      "filename": "internal/gh/gh.go",
+      "patch": "@@ -11,6 +11,7 @@ package gh\n \n import (\n \t\"errors\"\n+\t\"io\"\n \t\"time\"\n \n \t\"github.com/cli/cli/v2/internal/gh/ghtelemetry\"\n@@ -327,6 +328,11 @@ type AuthConfig interface {\n \t// construction because the telemetry service depends on configuration read through this AuthConfig.\n \tSetTelemetryRecorder(recorder ghtelemetry.InvocationRecorder)\n \n+\t// SetErrOut supplies the writer for messages the user must see while a command is still running, such as a notice\n+\t// that interrupts are ignored until a token refresh finishes. It is provided after construction because the\n+\t// writer belongs to the I/O streams the command factory assembles.\n+\tSetErrOut(w io.Writer)\n+\n \t// SetTelemetryCommand sets the command path reported with token refresh attempts. It must never be a user-defined\n \t// name, such as that of an extension or alias.\n \tSetTelemetryCommand(command string)"
+    },
+    {
+      "filename": "pkg/cmd/factory/default.go",
+      "patch": "@@ -3,6 +3,7 @@ package factory\n import (\n \t\"context\"\n \t\"fmt\"\n+\t\"io\"\n \t\"net/http\"\n \t\"regexp\"\n \t\"sync\"\n@@ -30,7 +31,7 @@ func New(appVersion string, invokingAgent string, cfgFunc func() (gh.Config, err\n \t// Inject the OAuth token refresher into the AuthConfig so refreshable credentials can be renewed during ordinary\n \t// commands. It is wrapped around cfgFunc before anything else so every consumer resolves the same refresher-aware\n \t// configuration.\n-\tcfgFunc = configWithTokenRefresher(cfgFunc, tokenRefresherHttpClientFunc(ios, appVersion, invokingAgent, telemetryDisabler))\n+\tcfgFunc = configWithTokenRefresher(cfgFunc, tokenRefresherHttpClientFunc(ios, appVersion, invokingAgent, telemetryDisabler), ios.ErrOut)\n \n \tf := &cmdutil.Factory{\n \t\tAppVersion:     appVersion,\n@@ -280,14 +281,16 @@ func plainHttpClientFunc(ios *iostreams.IOStreams, appVersion string, invokingAg\n // refresher uses a plain HTTP client that sets no auth headers, since the token endpoint is reached without an\n // existing token. Injection runs once because Authentication returns a single shared AuthConfig; if the plain client\n // cannot be built, injection is skipped and token refresh simply stays inapplicable rather than failing the command.\n-func configWithTokenRefresher(cfgFunc func() (gh.Config, error), plainClientFunc func() (*http.Client, error)) func() (gh.Config, error) {\n+// errOut is injected as well, for notices a refresh shows while the command is still running.\n+func configWithTokenRefresher(cfgFunc func() (gh.Config, error), plainClientFunc func() (*http.Client, error), errOut io.Writer) func() (gh.Config, error) {\n \tvar once sync.Once\n \treturn func() (gh.Config, error) {\n \t\tcfg, err := cfgFunc()\n \t\tif err != nil {\n \t\t\treturn nil, err\n \t\t}\n \t\tonce.Do(func() {\n+\t\t\tcfg.Authentication().SetErrOut(errOut)\n \t\t\tplainClient, err := plainClientFunc()\n \t\t\tif err != nil {\n \t\t\t\treturn"
+    },
+    {
+      "filename": "pkg/cmd/factory/default_test.go",
+      "patch": "@@ -544,12 +544,17 @@ func defaultConfig() *ghmock.ConfigMock {\n \treturn cfg\n }\n \n-// recordingAuthConfig is a gh.AuthConfig that records SetTokenRefresher calls. It embeds the interface so it satisfies\n-// gh.AuthConfig without implementing every method; only SetTokenRefresher is exercised by these tests.\n+// recordingAuthConfig is a gh.AuthConfig that records SetTokenRefresher and SetErrOut calls. It embeds the interface\n+// so it satisfies gh.AuthConfig without implementing every method; only those two are exercised by these tests.\n type recordingAuthConfig struct {\n \tgh.AuthConfig\n \tsetCalls      int\n \tlastRefresher gh.TokenRefresher\n+\terrOut        io.Writer\n+}\n+\n+func (r *recordingAuthConfig) SetErrOut(w io.Writer) {\n+\tr.errOut = w\n }\n \n func (r *recordingAuthConfig) SetTokenRefresher(refresher gh.TokenRefresher) {\n@@ -567,13 +572,14 @@ func TestConfigWithTokenRefresher(t *testing.T) {\n \t\t\treturn &http.Client{}, nil\n \t\t}\n \n-\t\twrapped := configWithTokenRefresher(func() (gh.Config, error) { return cfg, nil }, plainClientFunc)\n+\t\twrapped := configWithTokenRefresher(func() (gh.Config, error) { return cfg, nil }, plainClientFunc, io.Discard)\n \n \t\tgot, err := wrapped()\n \t\trequire.NoError(t, err)\n \t\trequire.Same(t, cfg, got)\n \t\trequire.Equal(t, 1, authCfg.setCalls)\n \t\trequire.NotNil(t, authCfg.lastRefresher)\n+\t\trequire.Equal(t, io.Discard, authCfg.errOut)\n \n \t\t// A second resolution reuses the already-injected refresher rather than building another.\n \t\t_, err = wrapped()\n@@ -587,7 +593,7 @@ func TestConfigWithTokenRefresher(t *testing.T) {\n \t\tcfg := &ghmock.ConfigMock{AuthenticationFunc: func() gh.AuthConfig { return authCfg }}\n \t\tplainClientFunc := func() (*http.Client, error) { return nil, errors.New(\"no client\") }\n \n-\t\twrapped := configWithTokenRefresher(func() (gh.Config, error) { return cfg, nil }, plainClientFunc)\n+\t\twrapped := configWithTokenRefresher(func() (gh.Config, error) { return cfg, nil }, plainClientFunc, io.Discard)\n \n \t\tgot, err := wrapped()\n \t\trequire.NoError(t, err)\n@@ -602,7 +608,7 @@ func TestConfigWithTokenRefresher(t *testing.T) {\n \t\t\treturn &http.Client{}, nil\n \t\t}\n \n-\t\twrapped := configWithTokenRefresher(func() (gh.Config, error) { return nil, errors.New(\"config boom\") }, plainClientFunc)\n+\t\twrapped := configWithTokenRefresher(func() (gh.Config, error) { return nil, errors.New(\"config boom\") }, plainClientFunc, io.Discard)\n \n \t\t_, err := wrapped()\n \t\trequire.EqualError(t, err, \"config boom\")"
+    }
+  ],
+  "rawAnalysis": {
+    "summary": "The pull request hardens OAuth token refresh so a rotated refresh token is less likely to be lost: termination signals are ignored once the exchange starts, the exchange request is capped at two minutes, and a refresh-lock timeout no longer triggers a second exchange while the access token is still valid. The patch shows no correctness defect; the main review risk is the new signal handling, which changes how gh responds to interrupts.",
+    "changes": [
+      {
+        "priority": "high",
+        "title": "Ignore termination signals from the exchange until the refresh finishes",
+        "summary": "Once the refresh token is about to be sent, gh subscribes to SIGINT, SIGTERM, SIGHUP and SIGPIPE and holds them until refreshCredentialForUser returns, printing a one-time notice on the first signal.",
+        "filePaths": [
+          "internal/config/refreshable.go",
+          "internal/config/refreshable_test.go"
+        ],
+        "implications": [
+          "Ctrl+C, kill and a closed terminal no longer stop gh during the exchange or while the renewed credential is stored; only the exchange and storage timeouts bound that window.",
+          "Signals received in the window are dropped, not replayed, so a command the user tried to cancel carries on after the refresh.",
+          "The release is deferred before the telemetry recording defer, so signals stay ignored until the refresh attempt has been recorded as well.",
+          "Waiting for the refresh lock remains interruptible because the handler is installed only after the lock is held and storage is known to be writable."
+        ],
+        "findings": [
+          {
+            "severity": "info",
+            "title": "Doc comment reads \"prints a notice to notice\"",
+            "explanation": "The sentence uses the parameter name as its own destination, which reads as a typo. Naming the writer, for example \"prints a notice to the notice writer\", would make the nil case that follows clearer.",
+            "filePath": "internal/config/refreshable.go",
+            "evidence": "+// lasts. The first signal prints a notice to notice, unless it is nil. Signals that cannot be caught, such as SIGKILL, are unaffected."
+          }
+        ]
+      },
+      {
+        "priority": "medium",
+        "title": "Cap the token exchange request at two minutes",
+        "summary": "The refresher now always passes an HTTP client to the OAuth library: a copy of the configured client, or a default one, with its timeout capped at refreshExchangeTimeout. Timeouts are reported with a dedicated error message.",
+        "filePaths": [
+          "internal/authflow/refresh.go",
+          "internal/authflow/refresh_test.go"
+        ],
+        "implications": [
+          "A hung token endpoint now ends the refresh after at most two minutes instead of blocking indefinitely, which matters because the process can no longer be interrupted during the exchange.",
+          "The configured client is copied by value, so its transport is shared but the shorter timeout does not leak to other users of that client.",
+          "A timeout that fires after the server has already rotated the refresh token still leaves the stored credential stale; the cap bounds the wait but cannot close that window."
+        ],
+        "findings": []
+      },
+      {
+        "priority": "medium",
+        "title": "Keep a still-valid token after a refresh-lock timeout",
+        "summary": "When waiting for the refresh lock times out and the access token is valid for more than two minutes, gh now returns the current credential with RefreshStatusUnnecessary and records a lock_timeout_skipped outcome instead of exchanging the refresh token.",
+        "filePaths": [
+          "internal/config/refreshable.go",
+          "internal/config/refreshable_telemetry.go",
+          "internal/config/refreshable_telemetry_test.go",
+          "internal/config/refreshable_test.go"
+        ],
+        "implications": [
+          "A process that waited 60 seconds for the lock no longer races the lock holder with the same refresh token.",
+          "Tokens between two and ten minutes from expiry are used without a refresh in this path and without a warning, so a later request in a long-running command can still meet an expired token.",
+          "Credentials with no recorded expiry are still treated as expiring and are refreshed after a lock timeout."
+        ],
+        "findings": []
+      },
+      {
+        "priority": "low",
+        "title": "Pass the error stream to AuthConfig for in-flight notices",
+        "summary": "AuthConfig gains SetErrOut, and the command factory injects the I/O streams' error writer once, alongside the token refresher.",
+        "filePaths": [
+          "internal/config/config.go",
+          "internal/gh/gh.go",
+          "pkg/cmd/factory/default.go",
+          "pkg/cmd/factory/default_test.go"
+        ],
+        "implications": [
+          "gh.AuthConfig is an interface, so every other implementation and mock must now provide SetErrOut.",
+          "The writer is set before the refresher inside the same once.Do, so a refresh cannot start with the writer still unset.",
+          "When the writer is never set, the interrupt notice is silently dropped while the signals are still ignored."
+        ],
+        "findings": []
+      }
+    ]
+  }
+}

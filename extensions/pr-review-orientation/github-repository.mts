@@ -37,6 +37,7 @@ export interface ApiFilePatch {
 
 export interface GitHubRepository {
     loadReview(pullRequestUrl: string | undefined): Promise<Result<ReviewBrief>>;
+    loadFilePatches(review: ReviewBrief): Promise<Result<readonly ApiFilePatch[]>>;
     loadDiff(review: ReviewBrief, filePath: string | undefined): Promise<Result<DiffContext>>;
 }
 
@@ -192,7 +193,7 @@ export function createGitHubRepository(workingDirectory: string | undefined): Gi
         return buildReviewBrief(parsed.value);
     }
 
-    async function loadDiff(review: ReviewBrief, filePath: string | undefined): Promise<Result<DiffContext>> {
+    async function loadFilePatches(review: ReviewBrief): Promise<Result<readonly ApiFilePatch[]>> {
         const target = parsePullRequestTarget(review.url);
         if (!target.ok) return target;
 
@@ -207,10 +208,14 @@ export function createGitHubRepository(workingDirectory: string | undefined): Gi
 
         const parsed = parseJson(output.value, "loading pull request patches");
         if (!parsed.ok) return parsed;
-        const patches = parseApiPatches(parsed.value);
+        return parseApiPatches(parsed.value);
+    }
+
+    async function loadDiff(review: ReviewBrief, filePath: string | undefined): Promise<Result<DiffContext>> {
+        const patches = await loadFilePatches(review);
         if (!patches.ok) return patches;
         return buildDiffContext(review, filePath, patches.value);
     }
 
-    return { loadReview, loadDiff };
+    return { loadReview, loadFilePatches, loadDiff };
 }
