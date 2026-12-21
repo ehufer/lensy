@@ -1,4 +1,4 @@
-import { createDiffLineSelection, extendDiffLineSelection, } from "./review-diff.mjs";
+import { createDiffLineSelection, extendDiffLineSelection, isStageableSelection, parseUnifiedDiff, } from "./review-diff.mjs";
 export function reviewSnippetsForFiles(filePaths) {
     const availablePaths = new Set(filePaths);
     const seenPaths = new Set();
@@ -75,6 +75,7 @@ export function reduceReviewViewState(state, event) {
                 diffErrors: {},
                 commentSelections: {},
                 commentDrafts: {},
+                commentStatus: null,
             };
         case "load-error":
             return { kind: "error", message: event.message };
@@ -97,7 +98,8 @@ export function reduceReviewViewState(state, event) {
                 loadingDiffPaths: [],
                 diffErrors: {},
                 commentSelections: {},
-                commentDrafts: {},
+                commentDrafts: state.kind === "ready" && state.review.url === event.review.url ? state.commentDrafts : {},
+                commentStatus: null,
             };
         case "refresh-error":
             return state.kind === "ready"
@@ -171,6 +173,7 @@ export function reduceReviewViewState(state, event) {
             return analysisState(state, (ready) => ({
                 ...ready,
                 commentSelections: { ...ready.commentSelections, [event.filePath]: event.selection },
+                commentStatus: ready.commentStatus?.kind === "staging" ? ready.commentStatus : null,
             }));
         case "comment-selection-cleared":
             return analysisState(state, (ready) => {
@@ -183,21 +186,26 @@ export function reduceReviewViewState(state, event) {
             });
         case "comment-draft-updated":
             return analysisState(state, (ready) => {
+                const nextStatus = ready.commentStatus?.kind === "staging" ? ready.commentStatus : null;
                 if (event.text.length === 0) {
-                    if (!(event.filePath in ready.commentDrafts))
+                    if (!(event.filePath in ready.commentDrafts) && ready.commentStatus === nextStatus)
                         return ready;
                     return {
                         ...ready,
                         commentDrafts: Object.fromEntries(Object.entries(ready.commentDrafts).filter(([path]) => path !== event.filePath)),
+                        commentStatus: nextStatus,
                     };
                 }
-                if (ready.commentDrafts[event.filePath] === event.text)
+                if (ready.commentDrafts[event.filePath] === event.text && ready.commentStatus === nextStatus)
                     return ready;
                 return {
                     ...ready,
                     commentDrafts: { ...ready.commentDrafts, [event.filePath]: event.text },
+                    commentStatus: nextStatus,
                 };
             });
+        case "comment-status":
+            return analysisState(state, (ready) => ({ ...ready, commentStatus: event.status }));
     }
 }
 function errorMessage(error) {
@@ -249,6 +257,8 @@ export function createReviewViewModel(api) {
         }
     };
     const refresh = async () => {
+        if (state.kind === "ready" && state.commentStatus?.kind === "staging")
+            return;
         const requestId = ++requestVersion;
         dispatch({ type: "refresh-start" });
         try {
@@ -369,6 +379,38 @@ export function createReviewViewModel(api) {
             return;
         dispatch({ type: "comment-draft-updated", filePath, text });
     };
+    const stageComment = async (filePath) => {
+        if (state.kind !== "ready" || state.refreshing || state.commentStatus?.kind === "staging")
+            return;
+        const selection = state.commentSelections[filePath];
+        const body = state.commentDrafts[filePath] ?? "";
+        const patch = state.diffContexts[filePath]?.filePatches.find((file) => file.path === filePath)?.patch;
+        if (!selection || !patch || !body.trim() || !isStageableSelection(selection, parseUnifiedDiff(patch))) {
+            dispatch({ type: "comment-status", status: { filePath, kind: "error", message: "Write a comment and select a same-side range within one hunk." } });
+            return;
+        }
+        if (!api.stageComment) {
+            dispatch({ type: "comment-status", status: { filePath, kind: "error", message: "Staging is unavailable." } });
+            return;
+        }
+        const stageReviewVersion = reviewVersion;
+        dispatch({ type: "comment-status", status: { filePath, kind: "staging", message: "Staging in your GitHub pending review…" } });
+        try {
+            const result = await api.stageComment(filePath, body, selection.start.diffLineIndex, selection.end.diffLineIndex);
+            if (stageReviewVersion !== reviewVersion)
+                return;
+            dispatch({ type: "comment-status", status: {
+                    filePath,
+                    kind: result.ok ? "staged" : "error",
+                    message: result.ok ? "Staged in your GitHub pending review. Preview and submit on GitHub." : result.error,
+                } });
+        }
+        catch {
+            if (stageReviewVersion !== reviewVersion)
+                return;
+            dispatch({ type: "comment-status", status: { filePath, kind: "error", message: "The result is unknown. Check GitHub before retrying." } });
+        }
+    };
     return {
         getState: () => state,
         subscribe,
@@ -384,5 +426,6 @@ export function createReviewViewModel(api) {
         extendCommentSelection,
         clearCommentSelection,
         setCommentDraft,
+        stageComment,
     };
 }

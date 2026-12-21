@@ -3,6 +3,8 @@ import { createServer } from "node:http";
 import { CanvasError, createCanvas, defineWorkflow, joinSession, } from "@microsoft/copilot-sdk/extension";
 import manifest from "./extension.json" with { type: "json" };
 import { createGitHubRepository } from "./github-repository.mjs";
+import { stageReviewComment } from "./github-review.mjs";
+import { createDiffLineSelection, extendDiffLineSelection, isStageableSelection, parseUnifiedDiff } from "./review-diff.mjs";
 import { buildReviewAnalysisPrompt, reviewAnalysisResponseJsonSchema, reviewerAgentInstructions, } from "./review-analysis.mjs";
 import { analysisAgentTimeoutSeconds, runReviewAnalysis } from "./review-analysis-runner.mjs";
 import { parsePullRequestTarget, } from "./review-contract.mjs";
@@ -113,6 +115,7 @@ async function refreshInstance(instance) {
     if (result.ok) {
         instance.review = result.value;
         instance.error = undefined;
+        instance.patches.clear();
     }
     else {
         instance.error = result.error;
@@ -174,7 +177,7 @@ async function startServer(instance) {
             return;
         }
         const requestUrl = new URL(request.url ?? "/", `http://${expectedHost}`);
-        if (await serveReviewPage(request.method, requestUrl.pathname, response))
+        if (await serveReviewPage(request.method, requestUrl.pathname, response, instance.mutationToken))
             return;
         if (request.method === "GET" && requestUrl.pathname === "/api/review") {
             if (instance.review) {
@@ -198,6 +201,9 @@ async function startServer(instance) {
             }
             const result = await createGitHubRepository(instance.workingDirectory).loadDiff(review, filePath);
             if (result.ok) {
+                if (instance.review === review) {
+                    instance.patches.set(filePath, result.value);
+                }
                 sendJson(response, 200, { diff: result.value });
             }
             else {
@@ -216,12 +222,93 @@ async function startServer(instance) {
             return;
         }
         if (request.method === "POST" && requestUrl.pathname === "/api/refresh") {
-            const result = await refreshInstance(instance);
-            if (result.ok) {
-                sendJson(response, 200, { review: result.value });
+            if (instance.staging || instance.refreshing) {
+                sendJson(response, 409, { error: "Wait for the current review operation to finish." });
+                return;
             }
-            else {
-                sendJson(response, 503, { error: result.error });
+            instance.refreshing = true;
+            try {
+                const result = await refreshInstance(instance);
+                if (result.ok) {
+                    sendJson(response, 200, { review: result.value });
+                }
+                else {
+                    sendJson(response, 503, { error: result.error });
+                }
+            }
+            finally {
+                instance.refreshing = false;
+            }
+            return;
+        }
+        if (request.method === "POST" && requestUrl.pathname === "/api/stage-comment") {
+            const contentType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+            if (origin !== `http://${expectedHost}`
+                || request.headers["x-review-token"] !== instance.mutationToken
+                || contentType !== "application/json") {
+                sendJson(response, 403, { error: "Unauthorized review request." });
+                return;
+            }
+            if (instance.staging || instance.refreshing) {
+                sendJson(response, 409, { error: "Wait for the current review operation to finish." });
+                return;
+            }
+            instance.staging = true;
+            try {
+                const chunks = [];
+                let totalBytes = 0;
+                for await (const chunk of request) {
+                    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+                    totalBytes += buffer.length;
+                    if (totalBytes > 32_000) {
+                        sendJson(response, 413, { error: "Comment is too large." });
+                        return;
+                    }
+                    chunks.push(buffer);
+                }
+                const raw = Buffer.concat(chunks).toString("utf8");
+                let input;
+                try {
+                    input = JSON.parse(raw);
+                }
+                catch {
+                    sendJson(response, 400, { error: "Invalid comment request." });
+                    return;
+                }
+                if (!isRecord(input) || typeof input.filePath !== "string"
+                    || typeof input.body !== "string" || !input.body.trim()
+                    || !Number.isSafeInteger(input.startIndex) || !Number.isSafeInteger(input.endIndex)
+                    || typeof input.startIndex !== "number" || typeof input.endIndex !== "number") {
+                    sendJson(response, 400, { error: "Provide a comment and valid selected lines." });
+                    return;
+                }
+                const review = instance.review;
+                const diff = instance.patches.get(input.filePath);
+                const patch = diff?.filePatches.find((file) => file.path === input.filePath)?.patch;
+                if (!review || !patch || diff.truncated || !review.files.some((file) => file.path === input.filePath)) {
+                    sendJson(response, 409, { error: "Reload the file patch before staging." });
+                    return;
+                }
+                const lines = parseUnifiedDiff(patch);
+                const start = createDiffLineSelection(input.filePath, lines, input.startIndex);
+                const selection = start && extendDiffLineSelection(start, lines, input.endIndex);
+                if (!selection || selection.start.diffLineIndex !== input.startIndex
+                    || selection.end.diffLineIndex !== input.endIndex || !isStageableSelection(selection, lines)) {
+                    sendJson(response, 400, { error: "Select a same-side range within one diff hunk." });
+                    return;
+                }
+                const { start: first, end: last } = selection;
+                const result = await stageReviewComment(review, {
+                    path: input.filePath, body: input.body, line: last.line, side: last.side,
+                    ...(first.diffLineIndex === last.diffLineIndex ? {} : { startLine: first.line }),
+                }, instance.workingDirectory);
+                sendJson(response, result.ok ? 200 : 502, result.ok ? { staged: true } : { error: result.error });
+            }
+            catch {
+                sendJson(response, 500, { error: "Could not stage the comment. Check GitHub before retrying." });
+            }
+            finally {
+                instance.staging = false;
             }
             return;
         }
@@ -324,6 +411,10 @@ extensionSession = await joinSession({
                             error: undefined,
                             analysisPromise: undefined,
                             server: undefined,
+                            mutationToken: randomUUID(),
+                            patches: new Map(),
+                            staging: false,
+                            refreshing: false,
                         };
                         const started = await startServer(instance);
                         instance.server = started.server;

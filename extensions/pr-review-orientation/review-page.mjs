@@ -136,6 +136,8 @@ const html = `<!doctype html>
       .inline-comment-input:focus-visible { outline: 2px solid var(--review-focus); outline-offset: 1px; border-color: var(--review-blue); }
       .inline-comment-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
       .inline-comment-status { flex: 1 1 220px; font-size: 12px; color: var(--review-fg-muted); }
+      .inline-comment-status-error { color: var(--review-red); }
+      .inline-comment-status-staged { color: var(--review-green); }
       .inline-comment-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .inline-comment-actions button { padding: 5px 10px; font-size: 12px; }
       .inline-comment-actions button:disabled { opacity: .55; cursor: not-allowed; }
@@ -174,7 +176,7 @@ const html = `<!doctype html>
   </body>
 </html>`;
 /** Serves the canvas page and its compiled view modules; resolves false when the path is not a page asset. */
-export async function serveReviewPage(method, pathname, response) {
+export async function serveReviewPage(method, pathname, response, mutationToken = "") {
     if (method !== "GET")
         return false;
     if (pathname === "/") {
@@ -185,7 +187,7 @@ export async function serveReviewPage(method, pathname, response) {
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
         });
-        response.end(html);
+        response.end(html.replace("</head>", `<meta name="review-token" content="${mutationToken}"></head>`));
         return true;
     }
     const moduleUrl = viewModules.get(pathname);

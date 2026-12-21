@@ -9,6 +9,7 @@ import {
     highlightCode,
     highlightDiffLines,
     isDiffLineSelected,
+    isStageableSelection,
     parseUnifiedDiff,
 } from "../review-diff.mjs";
 
@@ -254,3 +255,26 @@ test("supports contiguous single-hunk range selection, reverse extension, and hu
     assert.equal(movedToSecondHunk.end.diffLineIndex, 8);
     assert.equal(formatDiffSelectionLabel(movedToSecondHunk), "Line 22");
 });
+
+test("isStageableSelection allows same-side ranges and rejects mixed-side ranges", () => {
+    const lines = parseUnifiedDiff([
+        "@@ -7,3 +7,3 @@",
+        " const before = 1;",
+        "- return before;",
+        "+ return before + 1;",
+        "+ // added",
+    ].join("\n"));
+
+    const leftSingle = createDiffLineSelection("src/example.ts", lines, 2)!;
+    const rightSingle = createDiffLineSelection("src/example.ts", lines, 3)!;
+    const rightRange = extendDiffLineSelection(rightSingle, lines, 4);
+    const mixedEndpoints = extendDiffLineSelection(leftSingle, lines, 3);
+    const rightSpanningDeleted = extendDiffLineSelection(createDiffLineSelection("src/example.ts", lines, 1)!, lines, 3);
+
+    assert.equal(isStageableSelection(leftSingle, lines), true);
+    assert.equal(isStageableSelection(rightSingle, lines), true);
+    assert.equal(isStageableSelection(rightRange, lines), true);
+    assert.equal(isStageableSelection(mixedEndpoints, lines), false);
+    assert.equal(isStageableSelection(rightSpanningDeleted, lines), false);
+});
+

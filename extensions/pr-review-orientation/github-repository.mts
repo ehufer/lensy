@@ -22,6 +22,7 @@ const viewFields = [
     "author",
     "baseRefName",
     "headRefName",
+    "headRefOid",
     "body",
     "additions",
     "deletions",

@@ -12,6 +12,7 @@ import {
     formatDiffSelectionLabel,
     highlightDiffLines,
     isDiffLineSelected,
+    isStageableSelection,
     parseUnifiedDiff,
     type DiffLineSelection,
     type UnifiedDiffLine,
@@ -151,6 +152,8 @@ function renderInlineCommentBox(
     filePath: string,
     selection: DiffLineSelection,
     draft: string,
+    lines: readonly UnifiedDiffLine[],
+    state: Extract<ReviewViewState, { kind: "ready" }>,
     viewModel: ReviewViewModel,
     onCloseReturnFocus: (diffLineIndex: number) => void,
 ): HTMLElement {
@@ -198,12 +201,23 @@ function renderInlineCommentBox(
     });
 
     const footer = element("div", "inline-comment-footer");
-    const status = element(
-        "span",
-        "inline-comment-status",
-        "UI preview only — Send to Copilot and staging in pending PR review are not connected yet.",
-    );
+    const commentStatus = state.commentStatus?.filePath === filePath ? state.commentStatus : null;
+    const stageable = isStageableSelection(selection, lines);
+    const statusClass = commentStatus?.kind === "error"
+        ? "inline-comment-status inline-comment-status-error"
+        : commentStatus?.kind === "staged"
+            ? "inline-comment-status inline-comment-status-staged"
+            : "inline-comment-status";
+    const status = element("span", statusClass, commentStatus?.message
+        ?? (stageable ? "Staged comments can be reviewed and submitted on GitHub." : "Select a same-side range to stage on GitHub."));
     status.id = statusId;
+    if (commentStatus?.kind === "staged") {
+        const link = element("a", "", " Open PR on GitHub");
+        link.href = state.review.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        status.append(link);
+    }
 
     const actions = element("div", "inline-comment-actions");
     const cancelButton = makeButton("Cancel", closeSelection);
@@ -212,13 +226,13 @@ function renderInlineCommentBox(
     sendToCopilot.type = "button";
     sendToCopilot.disabled = true;
     sendToCopilot.setAttribute("aria-disabled", "true");
-    sendToCopilot.title = "Unavailable in this UI-only preview";
+    sendToCopilot.title = "Send to Copilot is not connected yet";
 
     const sendToPr = element("button", "", "Send to PR");
     sendToPr.type = "button";
-    sendToPr.disabled = true;
-    sendToPr.setAttribute("aria-disabled", "true");
-    sendToPr.title = "Staging in pending PR review is unavailable in this UI-only preview";
+    sendToPr.disabled = !stageable || state.refreshing || state.commentStatus?.kind === "staging" || commentStatus?.kind === "staged";
+    sendToPr.title = stageable ? "Stage in your GitHub pending review" : "Select a same-side range within one hunk";
+    sendToPr.addEventListener("click", () => { void viewModel.stageComment(filePath); });
 
     actions.append(cancelButton, sendToCopilot, sendToPr);
     footer.append(status, actions);
@@ -426,7 +440,7 @@ function renderPatchContext(
             container.append(row);
 
             if (selection && selection.end.diffLineIndex === i) {
-                container.append(renderInlineCommentBox(filePath, selection, draft, viewModel, onCloseReturnFocus));
+                container.append(renderInlineCommentBox(filePath, selection, draft, lines, state, viewModel, onCloseReturnFocus));
             }
         }
         panel.append(container);
@@ -696,6 +710,7 @@ function isOnlyDraftChange(previous: ReviewViewState | null, next: ReviewViewSta
         && previous.loadingDiffPaths === next.loadingDiffPaths
         && previous.diffErrors === next.diffErrors
         && previous.commentSelections === next.commentSelections
+        && previous.commentStatus === next.commentStatus
         && previous.commentDrafts !== next.commentDrafts;
 }
 

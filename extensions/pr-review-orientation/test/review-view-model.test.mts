@@ -264,7 +264,7 @@ test("loads one file patch at a time and navigates snippets automatically", asyn
     assert.equal(state.currentSnippetIndex, 1);
 });
 
-test("retains inline comment selection and draft across range adjustments and snippet navigation, and clears on refresh", async () => {
+test("retains inline comment drafts across navigation and refresh", async () => {
     const review = makeReview("Inline comment draft retention");
     const analysis = makeAnalysis();
     const lines = parseUnifiedDiff([
@@ -305,7 +305,7 @@ test("retains inline comment selection and draft across range adjustments and sn
     assert.equal(state.commentSelections["src/routes.ts"], undefined);
     assert.equal(state.commentDrafts["src/routes.ts"], "Check authorization before computing b.");
 
-    // Clearing the draft removes it; refreshing resets all selections and drafts.
+    // Clearing the draft removes it; refreshing resets selections but keeps text.
     viewModel.selectCommentLine("src/routes.ts", lines, 2);
     viewModel.setCommentDraft("src/routes.ts", "");
     state = viewModel.getState();
@@ -313,11 +313,83 @@ test("retains inline comment selection and draft across range adjustments and sn
     if (state.kind !== "ready") return;
     assert.equal(state.commentDrafts["src/routes.ts"], undefined);
 
-    viewModel.setCommentDraft("src/routes.ts", "Will reset on refresh");
+    viewModel.setCommentDraft("src/routes.ts", "Keep on refresh");
     await viewModel.refresh();
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
     assert.deepEqual(state.commentSelections, {});
-    assert.deepEqual(state.commentDrafts, {});
+    assert.deepEqual(state.commentDrafts, { "src/routes.ts": "Keep on refresh" });
 });
+
+test("stages inline comments, retains drafts, and clears status when edited", async () => {
+    const review = makeReview("Stage inline comment");
+    const analysis = makeAnalysis();
+    const patch = [
+        "@@ -10,2 +10,3 @@",
+        " const a = 1;",
+        "-const old = 2;",
+        "+const b = 2;",
+        "+const c = 3;",
+    ].join("\n");
+    const lines = parseUnifiedDiff(patch);
+    const stagedCalls: { filePath: string; body: string; startIndex: number; endIndex: number }[] = [];
+    const api: ReviewApi = {
+        load: async () => ({ ok: true, value: review }),
+        refresh: async () => ({ ok: true, value: review }),
+        analyze: async () => ({ ok: true, value: analysis }),
+        loadDiff: async (filePath) => ({
+            ok: true,
+            value: {
+                pullRequestUrl: review.url,
+                selectedFile: filePath,
+                patch,
+                filePatches: [{ path: filePath, patch }],
+                includedFiles: 1,
+                totalFiles: 1,
+                omittedFiles: 0,
+                truncated: false,
+                note: null,
+            },
+        }),
+        stageComment: async (filePath, body, startIndex, endIndex) => {
+            stagedCalls.push({ filePath, body, startIndex, endIndex });
+            return { ok: true, value: undefined };
+        },
+    };
+    const viewModel = createReviewViewModel(api);
+    await viewModel.load();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    // Rejects mixed-side range without calling the API.
+    viewModel.selectCommentLine("src/routes.ts", lines, 2);
+    viewModel.extendCommentSelection("src/routes.ts", lines, 3);
+    viewModel.setCommentDraft("src/routes.ts", "Mixed sides");
+    await viewModel.stageComment("src/routes.ts");
+    assert.equal(stagedCalls.length, 0);
+    let state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.commentStatus?.kind, "error");
+
+    // Stages a same-side RIGHT range and retains draft text until cleared.
+    viewModel.selectCommentLine("src/routes.ts", lines, 3);
+    viewModel.extendCommentSelection("src/routes.ts", lines, 4);
+    viewModel.setCommentDraft("src/routes.ts", "Check both lines");
+    await viewModel.stageComment("src/routes.ts");
+    assert.deepEqual(stagedCalls, [{ filePath: "src/routes.ts", body: "Check both lines", startIndex: 3, endIndex: 4 }]);
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.commentStatus?.kind, "staged");
+    assert.equal(state.commentDrafts["src/routes.ts"], "Check both lines");
+
+    // Editing or clearing the draft resets the staged status.
+    viewModel.setCommentDraft("src/routes.ts", "");
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.commentStatus, null);
+    assert.equal(state.commentDrafts["src/routes.ts"], undefined);
+});
+

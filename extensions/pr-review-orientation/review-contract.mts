@@ -74,6 +74,7 @@ export interface ReviewBrief {
     readonly author: string;
     readonly baseRefName: string;
     readonly headRefName: string;
+    readonly headRefOid?: string;
     readonly description: string;
     readonly additions: number;
     readonly deletions: number;
@@ -246,6 +247,7 @@ export function isReviewBrief(value: unknown): value is ReviewBrief {
         && isString(value.author)
         && isString(value.baseRefName)
         && isString(value.headRefName)
+        && (value.headRefOid === undefined || isString(value.headRefOid))
         && isString(value.description)
         && isNonNegativeInteger(value.additions)
         && isNonNegativeInteger(value.deletions)

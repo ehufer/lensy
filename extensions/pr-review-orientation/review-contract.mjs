@@ -132,6 +132,7 @@ export function isReviewBrief(value) {
         && isString(value.author)
         && isString(value.baseRefName)
         && isString(value.headRefName)
+        && (value.headRefOid === undefined || isString(value.headRefOid))
         && isString(value.description)
         && isNonNegativeInteger(value.additions)
         && isNonNegativeInteger(value.deletions)

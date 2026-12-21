@@ -57,6 +57,10 @@ export function createPreviewService(fixture: ReviewFixture, state: PreviewState
                 : { status: 503, body: { error: analysis.error } };
         }
 
+        if (route === "POST /api/stage-comment") {
+            return { status: 503, body: { error: "Preview mode does not stage comments on GitHub." } };
+        }
+
         return undefined;
     };
 }
