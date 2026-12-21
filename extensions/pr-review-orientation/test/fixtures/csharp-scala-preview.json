@@ -1,0 +1,89 @@
+{
+  "review": {
+    "title": "Align billing rounding across C# and Scala services",
+    "number": 42,
+    "url": "https://github.com/example/billing/pull/42",
+    "stateLabel": "OPEN",
+    "author": "reviewer",
+    "baseRefName": "main",
+    "headRefName": "feat/billing-rounding",
+    "description": "Adds banker's rounding and validation to both the C# invoice calculator and Scala ledger service so totals match across services.",
+    "additions": 20,
+    "deletions": 4,
+    "changedFiles": 2,
+    "files": [
+      {
+        "path": "src/Billing/InvoiceCalculator.cs",
+        "changeType": "MODIFIED",
+        "additions": 9,
+        "deletions": 2,
+        "diffUrl": "https://github.com/example/billing/pull/42/files#diff-csharp"
+      },
+      {
+        "path": "src/main/scala/billing/LedgerService.scala",
+        "changeType": "MODIFIED",
+        "additions": 11,
+        "deletions": 2,
+        "diffUrl": "https://github.com/example/billing/pull/42/files#diff-scala"
+      }
+    ],
+    "changeMap": [
+      {
+        "name": "src",
+        "files": 2,
+        "additions": 20,
+        "deletions": 4
+      }
+    ],
+    "heuristicReviewPrompts": []
+  },
+  "files": [
+    {
+      "filename": "src/Billing/InvoiceCalculator.cs",
+      "patch": "@@ -1,13 +1,20 @@\n using System;\n using System.Collections.Generic;\n using System.Linq;\n+using System.Threading.Tasks;\n \n namespace Billing;\n \n+/* Computes invoice totals with optional discount rules\n+ * and currency rounding. */\n public sealed class InvoiceCalculator\n {\n-    public decimal ComputeTotal(IEnumerable<decimal> items)\n+    public async Task<decimal> ComputeTotalAsync(IEnumerable<decimal> items, decimal discountRate = 0.0m)\n     {\n-        return items.Sum();\n+        var subtotal = await Task.FromResult(items.Sum());\n+        if (discountRate < 0m || discountRate > 1m)\n+            throw new ArgumentOutOfRangeException(nameof(discountRate), $\"Invalid discount: {discountRate}\");\n+\n+        return Math.Round(subtotal * (1m - discountRate), 2); // banker's rounding\n     }\n }"
+    },
+    {
+      "filename": "src/main/scala/billing/LedgerService.scala",
+      "patch": "@@ -1,8 +1,17 @@\n package billing\n \n+import scala.math.BigDecimal.RoundingMode\n+\n+/* Immutable ledger entry representing a posted transaction\n+ * in a single currency. */\n case class LedgerEntry(id: String, amount: BigDecimal)\n \n object LedgerService {\n-  def summarize(entries: List[LedgerEntry]): BigDecimal =\n-    entries.map(_.amount).sum\n+  def summarize(entries: List[LedgerEntry], currency: String = \"USD\"): BigDecimal = {\n+    require(currency.nonEmpty, \"Currency code must not be empty\")\n+    val total = entries.foldLeft(BigDecimal(0)) { (acc, entry) =>\n+      acc + entry.amount\n+    }\n+    total.setScale(2, RoundingMode.HALF_EVEN) // matches C# banker's rounding\n+  }\n }"
+    }
+  ],
+  "rawAnalysis": {
+    "summary": "Both C# and Scala billing services now apply half-even rounding to two decimal places and validate inputs before computing totals.",
+    "changes": [
+      {
+        "priority": "high",
+        "title": "Switch C# invoice total calculation to async with discount validation",
+        "summary": "InvoiceCalculator.ComputeTotal is replaced by ComputeTotalAsync with a discountRate guard and two-decimal banker's rounding.",
+        "filePaths": [
+          "src/Billing/InvoiceCalculator.cs"
+        ],
+        "implications": [
+          "Existing callers of synchronous ComputeTotal must be updated to await ComputeTotalAsync.",
+          "Discount rates outside [0, 1] now throw ArgumentOutOfRangeException."
+        ],
+        "findings": [
+          {
+            "severity": "info",
+            "title": "Task.FromResult wraps a synchronous LINQ Sum",
+            "explanation": "Wrapping items.Sum() in Task.FromResult allocates a completed task without performing asynchronous I/O.",
+            "filePath": "src/Billing/InvoiceCalculator.cs",
+            "evidence": "+        var subtotal = await Task.FromResult(items.Sum());"
+          }
+        ]
+      },
+      {
+        "priority": "medium",
+        "title": "Apply HALF_EVEN scaling and currency validation in Scala LedgerService",
+        "summary": "LedgerService.summarize now accepts a currency parameter, checks that it is non-empty, and rounds totals with RoundingMode.HALF_EVEN.",
+        "filePaths": [
+          "src/main/scala/billing/LedgerService.scala"
+        ],
+        "implications": [
+          "Ledger totals now match C# Math.Round banker's rounding to two decimal places.",
+          "Passing an empty currency string raises IllegalArgumentException via require."
+        ],
+        "findings": []
+      }
+    ]
+  }
+}

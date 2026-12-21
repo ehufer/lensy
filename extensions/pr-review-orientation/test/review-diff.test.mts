@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { highlightCode, parseUnifiedDiff } from "../review-diff.mjs";
+import { highlightCode, highlightDiffLines, parseUnifiedDiff } from "../review-diff.mjs";
 
 test("parses unified patch line numbers while retaining hunk and source text", () => {
     const lines = parseUnifiedDiff([
@@ -53,4 +53,73 @@ test("recognizes hash comments only for languages that use them", () => {
 
     assert.ok(python.some(({ kind, text }) => kind === "comment" && text === "# comment"));
     assert.ok(javascript.some(({ kind, text }) => kind === "string" && text === '"value"'));
+});
+
+test("highlights multiple languages and falls back to plain text for unknown extensions", () => {
+    const go = highlightCode('func greet() { return "hi" }', "cmd/main.go");
+    assert.ok(go.some(({ kind, text }) => kind === "keyword" && text === "func"));
+    assert.ok(go.some(({ kind, text }) => kind === "function" && text === "greet"));
+    assert.ok(go.some(({ kind, text }) => kind === "string" && text === '"hi"'));
+
+    const html = highlightCode('<div class="card">ok</div>', "index.html");
+    assert.ok(html.some(({ kind, text }) => kind === "tag" && text === "div"));
+    assert.ok(html.some(({ kind, text }) => kind === "attr" && text === "class"));
+    assert.ok(html.some(({ kind, text }) => kind === "string" && text === '"card"'));
+
+    const dockerfile = highlightCode("FROM node:22-alpine", "docker/Dockerfile");
+    assert.ok(dockerfile.some(({ kind, text }) => kind === "keyword" && text === "FROM"));
+
+    const unknown = highlightCode("plain text 123", "notes.unknownext");
+    assert.deepEqual(unknown, [{ kind: "plain", text: "plain text 123" }]);
+});
+
+test("highlights C# and Scala syntax accurately", () => {
+    const csharp = highlightCode(
+        'public async Task<decimal> ComputeTotalAsync(int count) => count * 1.5m; // tax',
+        "src/Billing/InvoiceCalculator.cs",
+    );
+    assert.equal(
+        csharp.map(({ text }) => text).join(""),
+        'public async Task<decimal> ComputeTotalAsync(int count) => count * 1.5m; // tax',
+    );
+    assert.ok(csharp.some(({ kind, text }) => kind === "keyword" && text === "public"));
+    assert.ok(csharp.some(({ kind, text }) => kind === "keyword" && text === "async"));
+    assert.ok(csharp.some(({ kind, text }) => kind === "type" && text === "decimal"));
+    assert.ok(csharp.some(({ kind, text }) => kind === "function" && text === "ComputeTotalAsync"));
+    assert.ok(csharp.some(({ kind, text }) => kind === "number" && text === "1.5m"));
+    assert.ok(csharp.some(({ kind, text }) => kind === "comment" && text === "// tax"));
+
+    const scala = highlightCode(
+        'def summarize(entries: List[LedgerEntry]): BigDecimal = entries.map(_.amount).sum // total',
+        "src/main/scala/billing/LedgerService.scala",
+    );
+    assert.equal(
+        scala.map(({ text }) => text).join(""),
+        'def summarize(entries: List[LedgerEntry]): BigDecimal = entries.map(_.amount).sum // total',
+    );
+    assert.ok(scala.some(({ kind, text }) => kind === "keyword" && text === "def"));
+    assert.ok(scala.some(({ kind, text }) => kind === "function" && text === "summarize"));
+    assert.ok(scala.some(({ kind, text }) => kind === "type" && text === "List"));
+    assert.ok(scala.some(({ kind, text }) => kind === "type" && text === "LedgerEntry"));
+    assert.ok(scala.some(({ kind, text }) => kind === "type" && text === "BigDecimal"));
+    assert.ok(scala.some(({ kind, text }) => kind === "comment" && text === "// total"));
+});
+
+test("preserves multi-line syntax state across diff hunks without altering text", () => {
+    const lines = parseUnifiedDiff([
+        "@@ -1,4 +1,4 @@",
+        " /* multi-line",
+        "-   old comment */",
+        "+   new comment */",
+        " const x = 1;",
+    ].join("\n"));
+
+    const highlighted = highlightDiffLines(lines, "src/example.ts");
+    assert.equal(highlighted.length, lines.length);
+    for (let i = 0; i < lines.length; i += 1) {
+        assert.equal(highlighted[i]!.map(({ text }) => text).join(""), lines[i]!.text);
+    }
+    assert.ok(highlighted[2]!.some(({ kind, text }) => kind === "comment" && text.includes("old comment */")));
+    assert.ok(highlighted[3]!.some(({ kind, text }) => kind === "comment" && text.includes("new comment */")));
+    assert.ok(highlighted[4]!.some(({ kind, text }) => kind === "keyword" && text === "const"));
 });

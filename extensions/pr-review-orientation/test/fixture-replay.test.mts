@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildDiffContext } from "../github-repository.mjs";
 import { parseEvidenceGroundedAnalysis } from "../review-analysis.mjs";
-import { highlightCode, parseUnifiedDiff } from "../review-diff.mjs";
+import { highlightCode, highlightDiffLines, parseUnifiedDiff } from "../review-diff.mjs";
 import { listFixtureNames, loadFixture } from "./review-fixtures.mjs";
 
 for (const name of await listFixtureNames()) {
@@ -21,9 +21,15 @@ for (const name of await listFixtureNames()) {
 
     test(`${name}: highlighting preserves every patch line`, () => {
         for (const file of fixture.files) {
-            for (const line of parseUnifiedDiff(file.patch ?? "")) {
+            const lines = parseUnifiedDiff(file.patch ?? "");
+            const diffTokens = highlightDiffLines(lines, file.filename);
+            assert.equal(diffTokens.length, lines.length, file.filename);
+            for (let i = 0; i < lines.length; i += 1) {
+                const line = lines[i]!;
                 const text = highlightCode(line.text, file.filename).map((token) => token.text).join("");
                 assert.equal(text, line.text, file.filename);
+                const hunkText = diffTokens[i]!.map((token) => token.text).join("");
+                assert.equal(hunkText, line.text, file.filename);
             }
         }
     });

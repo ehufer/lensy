@@ -1,22 +1,194 @@
-const keywords = new Set([
-    "as", "async", "await", "break", "case", "catch", "class", "const", "continue",
-    "default", "do", "else", "export", "extends", "false", "finally", "for", "from",
-    "function", "if", "implements", "import", "in", "instanceof", "interface", "let",
-    "new", "null", "of", "private", "protected", "public", "return", "static", "super",
-    "switch", "this", "throw", "true", "try", "type", "typeof", "undefined", "var",
-    "void", "while", "with", "yield",
-]);
-const tokens = /\/\/.*|\/\*.*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|[A-Za-z_$][\w$]*|[=!<>:+\-*/%&|^~?.]+/g;
-const tokensWithHashComments = /\/\/.*|\/\*.*?\*\/|#.*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|[A-Za-z_$][\w$]*|[=!<>:+\-*/%&|^~?.]+/g;
-const identifier = /^[A-Za-z_$][\w$]*$/;
-const number = /^\d/;
-const operator = /^[=!<>:+\-*/%&|^~?.]+$/;
-const commentExtensions = new Set([".c", ".cc", ".cpp", ".cs", ".css", ".go", ".h", ".hpp", ".java", ".js", ".jsx", ".mjs", ".mts", ".php", ".rs", ".swift", ".ts", ".tsx"]);
-const hashCommentExtensions = new Set([".py", ".rb", ".sh", ".yml", ".yaml", ".toml"]);
-function extensionOf(path) {
-    const name = path.split("/").at(-1) ?? path;
+import { hasLanguage, highlightSource } from "./syntax-highlighter.mjs";
+const extensionLanguages = {
+    ".bash": "bash",
+    ".c": "c",
+    ".cc": "cpp",
+    ".cfg": "ini",
+    ".cjs": "javascript",
+    ".conf": "ini",
+    ".cpp": "cpp",
+    ".cs": "csharp",
+    ".csproj": "xml",
+    ".css": "css",
+    ".cts": "typescript",
+    ".cxx": "cpp",
+    ".diff": "diff",
+    ".dockerfile": "dockerfile",
+    ".fsproj": "xml",
+    ".gemspec": "ruby",
+    ".go": "go",
+    ".gql": "graphql",
+    ".graphql": "graphql",
+    ".h": "c",
+    ".hh": "cpp",
+    ".hpp": "cpp",
+    ".htm": "xml",
+    ".html": "xml",
+    ".hxx": "cpp",
+    ".ini": "ini",
+    ".java": "java",
+    ".js": "javascript",
+    ".json": "json",
+    ".jsonc": "json",
+    ".jsonl": "json",
+    ".jsx": "javascript",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".markdown": "markdown",
+    ".md": "markdown",
+    ".mdx": "markdown",
+    ".mjs": "javascript",
+    ".mk": "makefile",
+    ".mts": "typescript",
+    ".patch": "diff",
+    ".php": "php",
+    ".plist": "xml",
+    ".properties": "ini",
+    ".props": "xml",
+    ".proto": "protobuf",
+    ".ps1": "powershell",
+    ".psd1": "powershell",
+    ".psm1": "powershell",
+    ".py": "python",
+    ".pyi": "python",
+    ".pyw": "python",
+    ".rb": "ruby",
+    ".rs": "rust",
+    ".sass": "scss",
+    ".sc": "scala",
+    ".scala": "scala",
+    ".scss": "scss",
+    ".sh": "bash",
+    ".sql": "sql",
+    ".svg": "xml",
+    ".swift": "swift",
+    ".targets": "xml",
+    ".toml": "ini",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".vbproj": "xml",
+    ".xaml": "xml",
+    ".xhtml": "xml",
+    ".xml": "xml",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".zsh": "bash",
+};
+const filenameLanguages = {
+    ".bash_profile": "bash",
+    ".bashrc": "bash",
+    ".env": "ini",
+    ".profile": "bash",
+    ".zshrc": "bash",
+    dockerfile: "dockerfile",
+    gemfile: "ruby",
+    gnumakefile: "makefile",
+    makefile: "makefile",
+    podfile: "ruby",
+    rakefile: "ruby",
+    vagrantfile: "ruby",
+};
+function languageForPath(path) {
+    const name = (path.split("/").at(-1) ?? path).toLowerCase();
+    const byFilename = filenameLanguages[name];
+    if (byFilename)
+        return byFilename;
+    if (name.startsWith("dockerfile."))
+        return "dockerfile";
+    if (name.startsWith(".env."))
+        return "ini";
     const dot = name.lastIndexOf(".");
-    return dot < 0 ? "" : name.slice(dot).toLowerCase();
+    if (dot < 0)
+        return null;
+    const language = extensionLanguages[name.slice(dot)];
+    return language && hasLanguage(language) ? language : null;
+}
+function mapScopeToKind(scope) {
+    if (!scope)
+        return "plain";
+    const classes = scope.split(/\s+/);
+    if (classes.includes("hljs-title")) {
+        if (classes.includes("class_") || classes.includes("inherited__"))
+            return "type";
+        return "function";
+    }
+    for (const tokenClass of classes) {
+        switch (tokenClass) {
+            case "hljs-comment":
+            case "hljs-doctag":
+            case "hljs-quote":
+                return "comment";
+            case "hljs-string":
+            case "hljs-regexp":
+            case "hljs-template-tag":
+            case "hljs-addition":
+            case "hljs-meta-string":
+                return "string";
+            case "hljs-number":
+            case "hljs-literal":
+            case "hljs-symbol":
+            case "hljs-bullet":
+                return "number";
+            case "hljs-keyword":
+            case "hljs-selector-tag":
+            case "hljs-deletion":
+            case "hljs-meta":
+                return "keyword";
+            case "hljs-type":
+            case "hljs-built_in":
+                return "type";
+            case "hljs-section":
+                return "function";
+            case "hljs-name":
+                return "tag";
+            case "hljs-attr":
+            case "hljs-attribute":
+            case "hljs-property":
+            case "hljs-variable":
+            case "hljs-selector-attr":
+            case "hljs-selector-class":
+            case "hljs-selector-id":
+            case "hljs-selector-pseudo":
+                return "attr";
+            case "hljs-operator":
+                return "operator";
+        }
+    }
+    return "plain";
+}
+function mergeAdjacentTokens(tokens) {
+    const merged = [];
+    for (const token of tokens) {
+        if (token.text.length === 0)
+            continue;
+        const previous = merged.at(-1);
+        if (previous && previous.kind === token.kind) {
+            merged[merged.length - 1] = { kind: previous.kind, text: previous.text + token.text };
+        }
+        else {
+            merged.push(token);
+        }
+    }
+    return merged;
+}
+function splitTokensByNewline(tokens) {
+    const lines = [[]];
+    for (const token of tokens) {
+        if (!token.text.includes("\n")) {
+            lines[lines.length - 1].push(token);
+            continue;
+        }
+        const parts = token.text.split("\n");
+        for (let i = 0; i < parts.length; i += 1) {
+            if (i > 0)
+                lines.push([]);
+            const part = parts[i];
+            if (part.length > 0) {
+                lines[lines.length - 1].push({ kind: token.kind, text: part });
+            }
+        }
+    }
+    return lines.map(mergeAdjacentTokens);
 }
 export function parseUnifiedDiff(patch) {
     let oldLine = 0;
@@ -62,45 +234,58 @@ export function parseUnifiedDiff(patch) {
     return parsed;
 }
 export function highlightCode(source, path) {
-    const extension = extensionOf(path);
-    const supportsSlashComments = commentExtensions.has(extension);
-    const supportsHashComments = hashCommentExtensions.has(extension);
-    const pattern = supportsHashComments ? tokensWithHashComments : tokens;
-    const result = [];
-    let cursor = 0;
-    for (const match of source.matchAll(pattern)) {
-        const text = match[0];
-        const index = match.index;
-        if (index > cursor)
-            result.push({ kind: "plain", text: source.slice(cursor, index) });
-        let kind = "plain";
-        if (text.startsWith("#")) {
-            if (supportsHashComments)
-                kind = "comment";
+    if (source.length === 0)
+        return [];
+    const language = languageForPath(path);
+    if (!language)
+        return [{ kind: "plain", text: source }];
+    const rawTokens = highlightSource(source, language);
+    return mergeAdjacentTokens(rawTokens.map(({ scope, text }) => ({ kind: mapScopeToKind(scope), text })));
+}
+export function highlightDiffLines(lines, path) {
+    const result = lines.map((line) => (line.text.length > 0 ? [{ kind: "plain", text: line.text }] : []));
+    const language = languageForPath(path);
+    if (!language)
+        return result;
+    let hunkStart = 0;
+    while (hunkStart < lines.length) {
+        const line = lines[hunkStart];
+        if (line.kind === "hunk" || line.kind === "meta") {
+            hunkStart += 1;
+            continue;
         }
-        else if (text.startsWith("//") || text.startsWith("/*")) {
-            if (supportsSlashComments)
-                kind = "comment";
+        let hunkEnd = hunkStart;
+        const oldIndices = [];
+        const newIndices = [];
+        while (hunkEnd < lines.length) {
+            const current = lines[hunkEnd];
+            if (current.kind === "hunk" || current.kind === "meta")
+                break;
+            if (current.kind === "context" || current.kind === "removed")
+                oldIndices.push(hunkEnd);
+            if (current.kind === "context" || current.kind === "added")
+                newIndices.push(hunkEnd);
+            hunkEnd += 1;
         }
-        else if (text.startsWith('"') || text.startsWith("'") || text.startsWith("`")) {
-            kind = "string";
+        if (oldIndices.length > 0) {
+            const oldSource = oldIndices.map((index) => lines[index].text).join("\n");
+            const oldTokenLines = splitTokensByNewline(highlightCode(oldSource, path));
+            for (let i = 0; i < oldIndices.length; i += 1) {
+                const index = oldIndices[i];
+                if (lines[index].kind === "removed") {
+                    result[index] = oldTokenLines[i] ?? result[index];
+                }
+            }
         }
-        else if (number.test(text)) {
-            kind = "number";
+        if (newIndices.length > 0) {
+            const newSource = newIndices.map((index) => lines[index].text).join("\n");
+            const newTokenLines = splitTokensByNewline(highlightCode(newSource, path));
+            for (let i = 0; i < newIndices.length; i += 1) {
+                const index = newIndices[i];
+                result[index] = newTokenLines[i] ?? result[index];
+            }
         }
-        else if (identifier.test(text)) {
-            if (keywords.has(text))
-                kind = "keyword";
-            else if (/^[A-Z]/.test(text))
-                kind = "type";
-        }
-        else if (operator.test(text)) {
-            kind = "operator";
-        }
-        result.push({ kind, text });
-        cursor = index + text.length;
+        hunkStart = hunkEnd;
     }
-    if (cursor < source.length)
-        result.push({ kind: "plain", text: source.slice(cursor) });
     return result;
 }
