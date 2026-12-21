@@ -1,4 +1,4 @@
-import { createDiffLineSelection, extendDiffLineSelection, isStageableSelection, parseUnifiedDiff, } from "./review-diff.mjs";
+import { clampDiffLineSelectionToHunk, createDiffLineSelection, isStageableSelection, parseUnifiedDiff, } from "./review-diff.mjs";
 export function reviewSnippetsForFiles(filePaths) {
     const availablePaths = new Set(filePaths);
     const seenPaths = new Set();
@@ -411,7 +411,7 @@ export function createReviewViewModel(api) {
             return;
         const existing = state.commentSelections[filePath];
         const next = existing
-            ? extendDiffLineSelection(existing, lines, diffLineIndex)
+            ? clampDiffLineSelectionToHunk(existing, lines, diffLineIndex)
             : createDiffLineSelection(filePath, lines, diffLineIndex);
         if (next)
             dispatch({ type: "comment-selection-set", filePath, selection: next });
@@ -423,6 +423,8 @@ export function createReviewViewModel(api) {
     };
     const cancelComment = (filePath) => {
         if (state.kind !== "ready")
+            return;
+        if (state.commentStatus?.kind === "staging" && state.commentStatus.filePath === filePath)
             return;
         dispatch({ type: "comment-cancelled", filePath });
     };

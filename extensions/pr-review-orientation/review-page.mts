@@ -148,7 +148,7 @@ const html = `<!doctype html>
       .inline-comment-close:hover { background: var(--review-bg-muted); color: var(--review-fg); }
       .inline-comment-card { margin: 8px 12px; border: 1px solid var(--review-border); border-radius: 8px; background: var(--review-bg-subtle); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif); font-size: 13px; overflow: hidden; }
       .inline-comment-card-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: var(--review-bg-muted); border-bottom: 1px solid var(--review-border); flex-wrap: wrap; }
-      .inline-comment-badge-pending { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: var(--font-weight-semibold, 600); background: var(--review-amber-muted, rgba(191, 135, 0, .16)); color: var(--review-amber, #9a6700); border: 1px solid rgba(191, 135, 0, .35); }
+      .inline-comment-badge-pending { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: var(--font-weight-semibold, 600); background: var(--review-amber-muted, rgba(191, 135, 0, .16)); color: var(--review-fg); border: 1px solid rgba(191, 135, 0, .35); }
       .inline-comment-github-link { font-size: 12px; }
       .inline-comment-body { padding: 10px 12px; white-space: pre-wrap; word-break: break-word; color: var(--review-fg); line-height: 1.5; }
       .syntax-comment { color: #6e7781; }

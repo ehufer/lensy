@@ -195,15 +195,20 @@ function renderInlineCommentBox(
         element("span", "muted", "Drag gutter or Shift+click to adjust range"),
     );
 
+    const commentStatus = state.commentStatus?.filePath === filePath ? state.commentStatus : null;
+    const stagingThisFile = commentStatus?.kind === "staging";
+
     const cancelSelection = (): void => {
+        if (stagingThisFile) return;
         onCloseReturnFocus(selection.end.diffLineIndex);
         viewModel.cancelComment(filePath);
     };
 
     const closeButton = element("button", "inline-comment-close", "×");
     closeButton.type = "button";
+    closeButton.disabled = stagingThisFile;
     closeButton.setAttribute("aria-label", "Close inline comment");
-    closeButton.title = "Cancel comment";
+    closeButton.title = stagingThisFile ? "Wait for staging to finish" : "Cancel comment";
     closeButton.addEventListener("click", cancelSelection);
     header.append(rangeInfo, closeButton);
 
@@ -226,7 +231,6 @@ function renderInlineCommentBox(
     });
 
     const footer = element("div", "inline-comment-footer");
-    const commentStatus = state.commentStatus?.filePath === filePath ? state.commentStatus : null;
     const truncated = Boolean(state.diffContexts[filePath]?.truncated);
     const stageable = !truncated && isStageableSelection(selection, lines);
     const statusClass = commentStatus?.kind === "error"
@@ -240,6 +244,7 @@ function renderInlineCommentBox(
 
     const actions = element("div", "inline-comment-actions");
     const cancelButton = makeButton("Cancel", cancelSelection);
+    cancelButton.disabled = stagingThisFile;
 
     const sendToCopilot = element("button", "", "Send to Copilot");
     sendToCopilot.type = "button";

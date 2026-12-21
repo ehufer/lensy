@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { stageReviewComment, type Graphql } from "../github-review.mjs";
+import { parseGraphqlCliOutput, stageReviewComment, type Graphql } from "../github-review.mjs";
 import type { ReviewBrief } from "../review-contract.mjs";
 
 const review: ReviewBrief = {
@@ -268,4 +268,23 @@ test("reports unconfirmed staging when GitHub does not return a PENDING review s
 
     assert.equal(result.ok, false);
     if (!result.ok) assert.match(result.error, /Check GitHub/i);
+});
+
+test("parseGraphqlCliOutput surfaces GraphQL error messages from stdout even on nonzero exit", () => {
+    const stdout = JSON.stringify({
+        data: null,
+        errors: [{ message: "Resource not accessible by personal access token" }],
+    });
+    const mutationResult = parseGraphqlCliOutput(1, stdout, "gh: GraphQL error", true);
+    assert.equal(mutationResult.ok, false);
+    if (!mutationResult.ok) {
+        assert.match(mutationResult.error, /Resource not accessible by personal access token/);
+        assert.match(mutationResult.error, /Check the pending review on GitHub/i);
+    }
+
+    const queryResult = parseGraphqlCliOutput(1, stdout, "gh: GraphQL error", false);
+    assert.equal(queryResult.ok, false);
+    if (!queryResult.ok) {
+        assert.match(queryResult.error, /Resource not accessible by personal access token/);
+    }
 });

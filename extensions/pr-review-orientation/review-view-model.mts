@@ -1,7 +1,7 @@
 import type { DiffContext, Result, ReviewAnalysis, ReviewBrief } from "./review-contract.mjs";
 import {
+    clampDiffLineSelectionToHunk,
     createDiffLineSelection,
-    extendDiffLineSelection,
     isStageableSelection,
     parseUnifiedDiff,
     type DiffLineSelection,
@@ -546,7 +546,7 @@ export function createReviewViewModel(api: ReviewApi): ReviewViewModel {
         if (state.kind !== "ready") return;
         const existing = state.commentSelections[filePath];
         const next = existing
-            ? extendDiffLineSelection(existing, lines, diffLineIndex)
+            ? clampDiffLineSelectionToHunk(existing, lines, diffLineIndex)
             : createDiffLineSelection(filePath, lines, diffLineIndex);
         if (next) dispatch({ type: "comment-selection-set", filePath, selection: next });
     };
@@ -558,6 +558,7 @@ export function createReviewViewModel(api: ReviewApi): ReviewViewModel {
 
     const cancelComment = (filePath: string): void => {
         if (state.kind !== "ready") return;
+        if (state.commentStatus?.kind === "staging" && state.commentStatus.filePath === filePath) return;
         dispatch({ type: "comment-cancelled", filePath });
     };
 

@@ -478,3 +478,65 @@ test("preserves edits made while a staging request is in flight and forwards pat
     assert.equal(state.commentSelections["src/routes.ts"]?.start.diffLineIndex, 3);
 });
 
+test("blocks Cancel while staging is in flight and clamps cross-hunk Shift+click to preserve draft", async () => {
+    const review = makeReview("Cancel guard and hunk clamp");
+    const analysis = makeAnalysis();
+    const multiHunkPatch = [
+        "@@ -1,2 +1,3 @@",
+        " const a = 1;",
+        "+const b = 2;",
+        "@@ -20,2 +21,3 @@",
+        " const x = 10;",
+        "+const y = 20;",
+    ].join("\n");
+    const lines = parseUnifiedDiff(multiHunkPatch);
+    let resolveStage: ((result: { ok: true; value: undefined }) => void) | undefined;
+    const api: ReviewApi = {
+        load: async () => ({ ok: true, value: review }),
+        refresh: async () => ({ ok: true, value: review }),
+        analyze: async () => ({ ok: true, value: analysis }),
+        loadDiff: async (filePath) => ({
+            ok: true,
+            value: {
+                pullRequestUrl: review.url,
+                selectedFile: filePath,
+                patch: multiHunkPatch,
+                filePatches: [{ path: filePath, patch: multiHunkPatch }],
+                includedFiles: 1,
+                totalFiles: 1,
+                omittedFiles: 0,
+                truncated: false,
+                note: null,
+                patchId: "patch-hunks",
+            },
+        }),
+        stageComment: () => new Promise((resolve) => { resolveStage = resolve; }),
+    };
+    const viewModel = createReviewViewModel(api);
+    await viewModel.load();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    // Shift+clicking into hunk 2 clamps to hunk 1 and keeps the draft.
+    viewModel.selectCommentLine("src/routes.ts", lines, 1);
+    viewModel.setCommentDraft("src/routes.ts", "Keep my draft across hunk clamp");
+    viewModel.extendCommentSelection("src/routes.ts", lines, 5);
+    let state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.commentSelections["src/routes.ts"]?.hunkIndex, 0);
+    assert.equal(state.commentSelections["src/routes.ts"]?.end.diffLineIndex, 2);
+    assert.equal(state.commentDrafts["src/routes.ts"], "Keep my draft across hunk clamp");
+
+    // Cancel is ignored while staging is in flight.
+    const pending = viewModel.stageComment("src/routes.ts");
+    viewModel.cancelComment("src/routes.ts");
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.commentDrafts["src/routes.ts"], "Keep my draft across hunk clamp");
+    assert.ok(state.commentSelections["src/routes.ts"]);
+
+    resolveStage?.({ ok: true, value: undefined });
+    await pending;
+});
+

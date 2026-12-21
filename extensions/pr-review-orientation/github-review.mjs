@@ -21,6 +21,59 @@ const appendQuery = `mutation($input:AddPullRequestReviewThreadInput!) {
   }
 }`;
 const record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function extractGraphqlErrorMessage(stdout) {
+    try {
+        const parsed = JSON.parse(stdout);
+        if (record(parsed) && Array.isArray(parsed.errors) && record(parsed.errors[0])
+            && typeof parsed.errors[0].message === "string") {
+            return parsed.errors[0].message.trim().slice(0, 300);
+        }
+    }
+    catch {
+        // Ignore non-JSON stdout on failed exits.
+    }
+    return "";
+}
+export function parseGraphqlCliOutput(code, stdout, stderr, mutation) {
+    if (code !== 0) {
+        const graphqlError = extractGraphqlErrorMessage(stdout);
+        if (mutation) {
+            return {
+                ok: false,
+                error: graphqlError
+                    ? `GitHub did not confirm staging (${graphqlError}). Check the pending review on GitHub before retrying.`
+                    : "GitHub did not confirm staging. Check the pending review on GitHub before retrying.",
+            };
+        }
+        const detail = graphqlError || stderr.trim().slice(0, 500) || "unknown error";
+        return { ok: false, error: `GitHub review lookup failed: ${detail}` };
+    }
+    try {
+        const parsed = JSON.parse(stdout);
+        if (!record(parsed) || !record(parsed.data) || (Array.isArray(parsed.errors) && parsed.errors.length)) {
+            const firstError = extractGraphqlErrorMessage(stdout);
+            return {
+                ok: false,
+                error: mutation
+                    ? (firstError
+                        ? `GitHub did not confirm staging (${firstError}). Check the pending review on GitHub before retrying.`
+                        : "GitHub did not confirm staging. Check the pending review on GitHub before retrying.")
+                    : (firstError
+                        ? `GitHub review lookup failed: ${firstError}`
+                        : "GitHub returned an error while looking up the pending review."),
+            };
+        }
+        return { ok: true, value: parsed.data };
+    }
+    catch {
+        return {
+            ok: false,
+            error: mutation
+                ? "GitHub returned an unreadable result. Check the pending review on GitHub before retrying."
+                : "GitHub returned an unreadable review lookup.",
+        };
+    }
+}
 function runGraphql(host, cwd) {
     return (query, variables, mutation) => new Promise((resolve) => {
         const child = spawn("gh", ["api", "graphql", "--hostname", host, "--input", "-"], {
@@ -50,35 +103,7 @@ function runGraphql(host, cwd) {
         child.on("error", () => finish({ ok: false, error: "Could not start GitHub CLI. Check that gh is installed." }));
         child.stdin.on("error", () => { });
         child.on("close", (code) => {
-            if (code !== 0) {
-                finish({ ok: false, error: mutation
-                        ? "GitHub did not confirm staging. Check the pending review on GitHub before retrying."
-                        : `GitHub review lookup failed: ${errorOutput.trim().slice(0, 500) || "unknown error"}` });
-                return;
-            }
-            try {
-                const parsed = JSON.parse(output);
-                if (!record(parsed) || !record(parsed.data) || (Array.isArray(parsed.errors) && parsed.errors.length)) {
-                    const firstError = record(parsed) && Array.isArray(parsed.errors) && record(parsed.errors[0])
-                        && typeof parsed.errors[0].message === "string"
-                        ? parsed.errors[0].message.trim().slice(0, 300)
-                        : "";
-                    finish({ ok: false, error: mutation
-                            ? (firstError
-                                ? `GitHub did not confirm staging (${firstError}). Check the pending review on GitHub before retrying.`
-                                : "GitHub did not confirm staging. Check the pending review on GitHub before retrying.")
-                            : (firstError
-                                ? `GitHub review lookup failed: ${firstError}`
-                                : "GitHub returned an error while looking up the pending review.") });
-                    return;
-                }
-                finish({ ok: true, value: parsed.data });
-            }
-            catch {
-                finish({ ok: false, error: mutation
-                        ? "GitHub returned an unreadable result. Check the pending review on GitHub before retrying."
-                        : "GitHub returned an unreadable review lookup." });
-            }
+            finish(parseGraphqlCliOutput(code, output, errorOutput, mutation));
         });
         child.stdin.end(JSON.stringify({ query, variables }));
     });

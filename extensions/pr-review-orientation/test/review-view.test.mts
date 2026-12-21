@@ -227,3 +227,42 @@ test("DOM: disables Send to PR and directs to GitHub for truncated patches", asy
         unmount();
     });
 });
+
+test("DOM: disables Cancel, close button, and Escape while staging is in flight", async () => {
+    await withDom(async (root) => {
+        let resolveStage: ((result: { ok: true; value: undefined }) => void) | undefined;
+        const viewModel = createReviewViewModel(makeApi(() => new Promise((resolve) => {
+            resolveStage = resolve;
+        })));
+        const unmount = mountReviewView(root, viewModel);
+        await viewModel.load();
+        await flush();
+
+        root.querySelector<HTMLButtonElement>('.patch-line[data-diff-line-index="3"] .patch-select-button')?.click();
+        const textarea = root.querySelector<HTMLTextAreaElement>(".inline-comment-input");
+        assert.ok(textarea);
+        textarea.value = "In-flight comment";
+        textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
+        const send = Array.from(root.querySelectorAll<HTMLButtonElement>(".inline-comment-actions button"))
+            .find((b) => b.textContent === "Send to PR");
+        assert.ok(send);
+        send.click();
+
+        const cancel = Array.from(root.querySelectorAll<HTMLButtonElement>(".inline-comment-actions button"))
+            .find((b) => b.textContent === "Cancel");
+        const close = root.querySelector<HTMLButtonElement>(".inline-comment-close");
+        assert.equal(cancel?.disabled, true);
+        assert.equal(close?.disabled, true);
+
+        root.querySelector<HTMLTextAreaElement>(".inline-comment-input")?.dispatchEvent(
+            new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+        assert.ok(root.querySelector(".inline-comment-box"));
+
+        resolveStage?.({ ok: true, value: undefined });
+        await flush();
+        assert.equal(root.querySelector(".inline-comment-box"), null);
+        assert.equal(root.querySelectorAll(".inline-comment-card").length, 1);
+        unmount();
+    });
+});
