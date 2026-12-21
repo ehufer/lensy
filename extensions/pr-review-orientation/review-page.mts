@@ -113,17 +113,15 @@ const html = `<!doctype html>
       .finding-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 5px; }
       .finding-evidence { display: block; margin: 10px 0; padding: 10px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 6px; background: var(--review-bg-muted); font-family: var(--font-mono, monospace); font-size: 12px; }
       .patch-context { max-height: 440px; overflow: auto; margin: 10px 0; padding: 8px 0; border: 1px solid var(--review-border); border-radius: 6px; background: var(--review-bg-muted); font-family: var(--font-mono, monospace); font-size: 12px; line-height: 20px; }
-      .patch-context-dragging { user-select: none; cursor: pointer; }
+      .patch-context-dragging { user-select: none; cursor: default; }
       .patch-context-dragging .patch-select-button { opacity: 0 !important; }
       .patch-line { display: grid; grid-template-columns: 28px 4em 4em minmax(max-content, 1fr); min-width: 100%; min-height: 20px; align-items: center; }
-      .patch-gutter { display: flex; align-items: center; justify-content: center; height: 20px; user-select: none; }
-      .patch-line-selectable .patch-gutter { cursor: pointer; }
-      .patch-select-button { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--review-fg-muted); font: 700 13px/1 var(--font-sans, sans-serif); opacity: 0; cursor: pointer; }
+      .patch-gutter { display: flex; align-items: center; justify-content: center; height: 20px; user-select: none; cursor: default; }
+      .patch-select-button { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--review-fg-muted); font: 700 13px/1 var(--font-sans, sans-serif); opacity: 0; cursor: default; }
       .patch-line:hover .patch-select-button, .patch-select-button:focus-visible { opacity: 1; }
       .patch-select-button:hover, .patch-select-button:focus-visible { background: var(--review-blue); color: var(--color-white, #fff); }
       .patch-select-button:focus-visible { outline: 2px solid var(--review-focus); outline-offset: 1px; }
-      .patch-line-number { padding: 0 8px; line-height: 20px; color: var(--review-fg-muted); text-align: right; user-select: none; }
-      .patch-line-selectable .patch-line-number { cursor: pointer; }
+      .patch-line-number { padding: 0 8px; line-height: 20px; color: var(--review-fg-muted); text-align: right; user-select: none; cursor: default; }
       .patch-line-selectable .patch-line-number:hover { color: var(--review-fg); }
       .patch-code { display: block; min-width: 100%; padding: 0 12px; line-height: 20px; white-space: pre; }
       .patch-line-added { background: var(--review-green-muted); }
