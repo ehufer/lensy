@@ -42,7 +42,7 @@ export function sanitizeErrorDetail(detail: string): string {
         .replace(/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, "[redacted]")
         .replace(/\b(?:sk|xox[abp])-[A-Za-z0-9-_]{8,}/g, "[redacted]")
         .replace(/\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
-        .replace(/([?&](?:access_token|token|key|sig|signature)=)[^&\s]+/gi, "$1[redacted]")
+        .replace(/([?&](?:access_token|token|(?:api[_-]?)?key|sig|signature)=)[^&\s]+/gi, "$1[redacted]")
         .replace(/\s+/g, " ")
         .trim();
     return redacted.length > 240 ? `${redacted.slice(0, 239)}…` : redacted;
@@ -70,7 +70,7 @@ export function describeWorkflowRun(run: WorkflowRunResult, diff: DiffContext): 
     switch (run.status) {
         case "completed":
             if (run.result === null || run.result === undefined) {
-                return failure("Copilot's analysis agent did not return a review in the expected format, even after correction attempts. Retry the analysis.");
+                return failure("Copilot's analysis agent failed or returned no review. Retry the analysis.");
             }
             return validate(run.result, diff);
         case "error": {

@@ -65,8 +65,20 @@ test("a completed workflow run is validated and the conversation is never used",
 
 test("workflow failures are reported with their cause instead of a generic message", async () => {
     const cases: [WorkflowRunResult, RegExp][] = [
-        [run({ result: null }), /did not return a review in the expected format/],
+        [run({ result: null }), /agent failed or returned no review/],
         [run({ result: { summary: "x", changes: "nope" } }), /unexpected format.*discarded/],
+        [run({
+            result: {
+                ...validAnalysis,
+                changes: [{ ...validAnalysis.changes[0], implications: Array.from({ length: 6 }, (_, index) => `Implication ${index}`) }],
+            },
+        }), /invalid prioritized change/],
+        [run({
+            result: {
+                ...validAnalysis,
+                changes: [{ ...validAnalysis.changes[0], filePaths: Array.from({ length: 51 }, (_, index) => `file-${index}.ts`) }],
+            },
+        }), /invalid prioritized change/],
         [run({ status: "error", error: "workflow_agent_timeout: agent exceeded 300s" }), /within 5 minutes/],
         [run({ status: "error", failure: { type: "workflow_limit_reached", kind: "subagents" } }), /subagents limit/],
         [run({ status: "error", error: "model overloaded" }), /analysis agent failed \(model overloaded\)/],
@@ -120,6 +132,10 @@ test("error details are reduced to one line with credentials redacted", () => {
     assert.equal(
         sanitizeErrorDetail("auth failed for ghp_abcdefghijklmnop with Bearer abc.def\nstack trace line"),
         "auth failed for [redacted] with Bearer [redacted]",
+    );
+    assert.equal(
+        sanitizeErrorDetail("request failed: https://example.invalid/analyze?api_key=example-secret-key&api-key=other-secret"),
+        "request failed: https://example.invalid/analyze?api_key=[redacted]&api-key=[redacted]",
     );
     assert.equal(sanitizeErrorDetail("x".repeat(500)).length, 240);
 });

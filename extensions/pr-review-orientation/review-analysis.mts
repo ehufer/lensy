@@ -91,8 +91,10 @@ export function parseEvidenceGroundedAnalysis(value: unknown, diff: DiffContext)
             || !isText(rawChange.title)
             || !isText(rawChange.summary)
             || !Array.isArray(rawChange.filePaths)
+            || rawChange.filePaths.length > 50
             || !rawChange.filePaths.every(isText)
             || !Array.isArray(rawChange.implications)
+            || rawChange.implications.length > 5
             || !rawChange.implications.every(isText)
             || !Array.isArray(rawChange.findings)
             || rawChange.findings.length > 4
