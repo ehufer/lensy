@@ -99,6 +99,7 @@ export function isReviewAnalysis(value) {
         && isNonNegativeInteger(coverage.includedFiles)
         && isNonNegativeInteger(coverage.totalFiles)
         && isNonNegativeInteger(coverage.omittedFiles)
+        && isNonNegativeInteger(coverage.generatedFiles)
         && typeof coverage.truncated === "boolean"
         && (coverage.note === null || isString(coverage.note))
         && (value.verificationNote === null || isString(value.verificationNote));
@@ -106,7 +107,12 @@ export function isReviewAnalysis(value) {
 function isDiffFilePatch(value) {
     if (!isRecord(value))
         return false;
-    return isString(value.path) && isString(value.patch);
+    return isString(value.path)
+        && isString(value.patch)
+        && (value.truncated === undefined || typeof value.truncated === "boolean");
+}
+function isGeneratedOutput(value) {
+    return isRecord(value) && isString(value.path) && isString(value.sourcePath);
 }
 export function isDiffContext(value) {
     if (!isRecord(value))
@@ -119,6 +125,8 @@ export function isDiffContext(value) {
         && isNonNegativeInteger(value.includedFiles)
         && isNonNegativeInteger(value.totalFiles)
         && isNonNegativeInteger(value.omittedFiles)
+        && Array.isArray(value.generatedOutputs)
+        && value.generatedOutputs.every(isGeneratedOutput)
         && typeof value.truncated === "boolean"
         && (value.note === null || isString(value.note));
 }

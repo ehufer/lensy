@@ -1,30 +1,21 @@
+import { classifyChangedFiles } from "./changed-files.mjs";
+/** One snippet per source file; a generated output joins its source's snippet instead of getting its own. */
 export function reviewSnippetsForFiles(filePaths) {
-    const availablePaths = new Set(filePaths);
-    const seenPaths = new Set();
+    const classifications = classifyChangedFiles([...new Set(filePaths)]);
+    const outputsBySource = new Map();
+    for (const { path, sourcePath } of classifications) {
+        if (sourcePath)
+            outputsBySource.set(sourcePath, [...outputsBySource.get(sourcePath) ?? [], path]);
+    }
+    const emitted = new Set();
     const snippets = [];
-    for (const filePath of filePaths) {
-        if (seenPaths.has(filePath))
+    for (const { path, sourcePath } of classifications) {
+        const snippetPath = sourcePath ?? path;
+        if (emitted.has(snippetPath))
             continue;
-        if (filePath.endsWith(".mjs")) {
-            const sourcePath = `${filePath.slice(0, -4)}.mts`;
-            if (availablePaths.has(sourcePath)) {
-                snippets.push({ path: sourcePath, generatedOutputPath: filePath });
-                seenPaths.add(sourcePath);
-                seenPaths.add(filePath);
-                continue;
-            }
-        }
-        if (filePath.endsWith(".mts")) {
-            const generatedOutputPath = `${filePath.slice(0, -4)}.mjs`;
-            if (availablePaths.has(generatedOutputPath)) {
-                snippets.push({ path: filePath, generatedOutputPath });
-                seenPaths.add(filePath);
-                seenPaths.add(generatedOutputPath);
-                continue;
-            }
-        }
-        snippets.push({ path: filePath });
-        seenPaths.add(filePath);
+        emitted.add(snippetPath);
+        const generatedOutputPaths = outputsBySource.get(snippetPath);
+        snippets.push(generatedOutputPaths ? { path: snippetPath, generatedOutputPaths } : { path: snippetPath });
     }
     return snippets;
 }

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { classifyChangedFiles } from "./changed-files.mjs";
 import { buildReviewBrief, } from "./review-model.mjs";
 import { parsePullRequestTarget, } from "./review-contract.mjs";
 const execFileAsync = promisify(execFile);
@@ -19,6 +20,10 @@ const viewFields = [
     "files",
 ].join(",");
 const maxPatchCharacters = 40_000;
+// Below this, a file's share is too small to show the reviewer anything useful.
+const minSectionCharacters = 1_000;
+// A shortened patch smaller than this is a sliver that tells the model nothing; leave the file out instead.
+const minShortenedPatchCharacters = 200;
 const success = (value) => ({ ok: true, value });
 const failure = (error) => ({ ok: false, error });
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -75,62 +80,128 @@ function parseApiPatches(value) {
     }
     return success(patches);
 }
+function plural(count, noun) {
+    return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+/**
+ * Splits `budget` so every candidate gets an equal share and smaller sections give what they do not need to the
+ * larger ones. One large file therefore cannot crowd out the rest of the pull request.
+ */
+function fairShares(candidates, budget) {
+    const shares = new Map();
+    const bySize = [...candidates].sort((left, right) => sectionLength(left) - sectionLength(right));
+    let remaining = budget;
+    bySize.forEach((candidate, index) => {
+        const share = Math.min(sectionLength(candidate), Math.floor(remaining / (bySize.length - index)));
+        shares.set(candidate, share);
+        remaining -= share;
+    });
+    return shares;
+}
+const sectionLength = (candidate) => candidate.header.length + candidate.patch.length + 1;
+/** Shortens a patch to `limit` characters, ending on a whole line when one fits. */
+function shortenPatch(patch, limit) {
+    const slice = patch.slice(0, limit);
+    const lastNewline = slice.lastIndexOf("\n");
+    return lastNewline > 0 ? slice.slice(0, lastNewline) : slice;
+}
 export function buildDiffContext(review, filePath, files) {
     const selected = filePath === undefined ? files : files.filter((file) => file.filename === filePath);
     if (filePath !== undefined && selected.length === 0) {
         return failure(`"${filePath}" is not a changed file in this pull request.`);
     }
-    let remaining = maxPatchCharacters;
-    let truncated = false;
-    const chunks = [];
-    const filePatches = [];
-    let includedFiles = 0;
-    let omittedFiles = 0;
-    for (const file of selected) {
+    // A single requested file is always returned as-is; the whole-PR set skips generated outputs and spends the
+    // budget on source files before supporting files.
+    const classifications = filePath === undefined
+        ? classifyChangedFiles(selected.map(({ filename }) => filename))
+        : selected.map(({ filename }) => ({ path: filename, role: "source" }));
+    const generatedOutputs = [];
+    const candidates = [];
+    let missingPatches = 0;
+    selected.forEach((file, order) => {
+        const classification = classifications[order];
+        if (classification?.role === "generated-output" && classification.sourcePath) {
+            generatedOutputs.push({ path: file.filename, sourcePath: classification.sourcePath });
+            return;
+        }
         if (file.patch === undefined) {
-            omittedFiles += 1;
-            continue;
+            missingPatches += 1;
+            return;
         }
-        const header = `diff -- ${file.filename}\n`;
-        const section = `${header}${file.patch}\n`;
-        if (remaining === 0) {
-            truncated = true;
-            break;
-        }
-        if (section.length > remaining) {
-            const availablePatchCharacters = Math.max(0, remaining - header.length);
-            if (availablePatchCharacters > 0) {
-                const patch = file.patch.slice(0, availablePatchCharacters);
-                chunks.push(`${header}${patch}`);
-                filePatches.push({ path: file.filename, patch });
-                includedFiles += 1;
+        candidates.push({
+            order,
+            filename: file.filename,
+            patch: file.patch,
+            header: `diff -- ${file.filename}\n`,
+            tier: classification?.role === "supporting" ? 1 : 0,
+        });
+    });
+    const prioritized = [...candidates].sort((left, right) => left.tier - right.tier || left.order - right.order);
+    const admitted = prioritized.slice(0, Math.floor(maxPatchCharacters / minSectionCharacters));
+    let droppedFiles = prioritized.length - admitted.length;
+    let shortenedFiles = 0;
+    let remaining = maxPatchCharacters;
+    const sections = [];
+    for (const tier of [0, 1]) {
+        const tierCandidates = admitted.filter((candidate) => candidate.tier === tier);
+        const shares = fairShares(tierCandidates, remaining);
+        for (const candidate of tierCandidates) {
+            const share = shares.get(candidate) ?? 0;
+            if (share >= sectionLength(candidate)) {
+                sections.push({
+                    order: candidate.order,
+                    text: `${candidate.header}${candidate.patch}\n`,
+                    filePatch: { path: candidate.filename, patch: candidate.patch },
+                });
+                remaining -= sectionLength(candidate);
+                continue;
             }
-            truncated = true;
-            break;
+            const patch = shortenPatch(candidate.patch, share - candidate.header.length - 1);
+            if (patch.length < Math.min(minShortenedPatchCharacters, candidate.patch.length)) {
+                droppedFiles += 1;
+                continue;
+            }
+            sections.push({
+                order: candidate.order,
+                text: `${candidate.header}${patch}\n`,
+                filePatch: { path: candidate.filename, patch, truncated: true },
+            });
+            shortenedFiles += 1;
+            remaining -= candidate.header.length + patch.length + 1;
         }
-        chunks.push(section);
-        filePatches.push({ path: file.filename, patch: file.patch });
-        includedFiles += 1;
-        remaining -= section.length;
     }
-    const omittedTotal = omittedFiles + (truncated ? selected.length - includedFiles - omittedFiles : 0);
-    const note = truncated
-        ? `Patch output was capped at ${maxPatchCharacters.toLocaleString("en-US")} characters.`
-        : omittedTotal > 0
-            ? "GitHub did not provide text patches for every selected file; binary or oversized files may be omitted."
-            : chunks.length === 0
-                ? "GitHub did not provide text patches for the selected file set."
-                : null;
+    sections.sort((left, right) => left.order - right.order);
+    const truncated = shortenedFiles > 0 || droppedFiles > 0;
+    const notes = [];
+    if (generatedOutputs.length > 0) {
+        notes.push(`Skipped ${plural(generatedOutputs.length, "generated file")} built from sources in this pull request; the sources were analyzed instead.`);
+    }
+    if (truncated) {
+        const detail = [
+            shortenedFiles > 0 ? `${plural(shortenedFiles, "file")} shortened` : "",
+            droppedFiles > 0 ? `${plural(droppedFiles, "file")} left out` : "",
+        ].filter(Boolean).join(", ");
+        notes.push(`Patch output was capped at ${maxPatchCharacters.toLocaleString("en-US")} characters (${detail}).`);
+    }
+    if (missingPatches > 0) {
+        notes.push(sections.length === 0 && !truncated
+            ? "GitHub did not provide text patches for the selected file set."
+            : "GitHub did not provide text patches for every selected file; binary or oversized files may be omitted.");
+    }
+    if (sections.length === 0 && notes.length === 0) {
+        notes.push("GitHub did not provide text patches for the selected file set.");
+    }
     return success({
         pullRequestUrl: review.url,
         selectedFile: filePath,
-        patch: chunks.join(""),
-        filePatches,
-        includedFiles,
+        patch: sections.map(({ text }) => text).join(""),
+        filePatches: sections.map(({ filePatch }) => filePatch),
+        includedFiles: sections.length,
         totalFiles: selected.length,
-        omittedFiles: omittedTotal,
+        omittedFiles: missingPatches + droppedFiles,
+        generatedOutputs,
         truncated,
-        note,
+        note: notes.length > 0 ? notes.join(" ") : null,
     });
 }
 export function createGitHubRepository(workingDirectory) {
