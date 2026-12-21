@@ -98,6 +98,7 @@ function makeButton(label, action, disabled = false) {
     button.addEventListener("click", action);
     return button;
 }
+const activeDragCleanups = new WeakMap();
 function renderInlineCommentBox(filePath, selection, draft, viewModel, onCloseReturnFocus) {
     const label = formatDiffSelectionLabel(selection);
     const box = element("div", "inline-comment-box");
@@ -220,10 +221,24 @@ function renderPatchContext(filePath, state, viewModel, onCloseReturnFocus) {
             if (!initial)
                 return;
             event.preventDefault();
+            activeDragCleanups.get(container)?.();
             let activeSelection = initial;
             container.classList.add("patch-context-dragging");
             updateSelectedRowClasses(container, lines, activeSelection);
+            const cancelDrag = () => {
+                window.removeEventListener("pointermove", handlePointerMove);
+                window.removeEventListener("pointerup", finishDrag);
+                window.removeEventListener("pointercancel", cancelDrag);
+                container.classList.remove("patch-context-dragging");
+                if (activeDragCleanups.get(container) === cancelDrag) {
+                    activeDragCleanups.delete(container);
+                }
+            };
             const handlePointerMove = (moveEvent) => {
+                if (!container.isConnected) {
+                    cancelDrag();
+                    return;
+                }
                 const hoverIndex = diffLineIndexAtClientY(moveEvent.clientY);
                 if (hoverIndex === null)
                     return;
@@ -235,19 +250,20 @@ function renderPatchContext(filePath, state, viewModel, onCloseReturnFocus) {
                 }
             };
             const finishDrag = () => {
-                window.removeEventListener("pointermove", handlePointerMove);
-                window.removeEventListener("pointerup", finishDrag);
-                window.removeEventListener("pointercancel", finishDrag);
-                container.classList.remove("patch-context-dragging");
+                const stillConnected = container.isConnected;
+                cancelDrag();
+                if (!stillConnected)
+                    return;
                 suppressNextClick = true;
                 setTimeout(() => {
                     suppressNextClick = false;
                 }, 0);
                 viewModel.setCommentSelection(filePath, activeSelection);
             };
+            activeDragCleanups.set(container, cancelDrag);
             window.addEventListener("pointermove", handlePointerMove);
             window.addEventListener("pointerup", finishDrag);
-            window.addEventListener("pointercancel", finishDrag);
+            window.addEventListener("pointercancel", cancelDrag);
         };
         for (let i = 0; i < lines.length; i += 1) {
             const line = lines[i];
@@ -555,6 +571,9 @@ export function mountReviewView(root, viewModel) {
         const selectionChanged = prev?.kind === "ready"
             && state.kind === "ready"
             && prev.commentSelections !== state.commentSelections;
+        if (existingPatch) {
+            activeDragCleanups.get(existingPatch)?.();
+        }
         root.replaceChildren(renderState(state, viewModel, onCloseReturnFocus));
         const nextPatch = root.querySelector(".patch-context");
         if (nextPatch && preservedFile && nextPatch.dataset.filePath === preservedFile) {
@@ -579,12 +598,17 @@ export function mountReviewView(root, viewModel) {
         if (preservedEditor) {
             const textarea = root.querySelector(".inline-comment-input");
             if (textarea && textarea.dataset.filePath === preservedEditor.filePath) {
-                textarea.focus();
+                textarea.focus({ preventScroll: true });
                 const maxOffset = textarea.value.length;
                 textarea.setSelectionRange(Math.min(preservedEditor.selectionStart, maxOffset), Math.min(preservedEditor.selectionEnd, maxOffset), preservedEditor.selectionDirection);
             }
         }
     });
     void viewModel.load();
-    return unsubscribe;
+    return () => {
+        const patch = root.querySelector(".patch-context");
+        if (patch)
+            activeDragCleanups.get(patch)?.();
+        unsubscribe();
+    };
 }

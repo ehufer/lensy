@@ -145,6 +145,8 @@ function makeButton(label: string, action: () => void, disabled = false): HTMLBu
     return button;
 }
 
+const activeDragCleanups = new WeakMap<HTMLElement, () => void>();
+
 function renderInlineCommentBox(
     filePath: string,
     selection: DiffLineSelection,
@@ -296,11 +298,26 @@ function renderPatchContext(
             const initial = createDiffLineSelection(filePath, lines, startIndex);
             if (!initial) return;
             event.preventDefault();
+            activeDragCleanups.get(container)?.();
             let activeSelection = initial;
             container.classList.add("patch-context-dragging");
             updateSelectedRowClasses(container, lines, activeSelection);
 
+            const cancelDrag = (): void => {
+                window.removeEventListener("pointermove", handlePointerMove);
+                window.removeEventListener("pointerup", finishDrag);
+                window.removeEventListener("pointercancel", cancelDrag);
+                container.classList.remove("patch-context-dragging");
+                if (activeDragCleanups.get(container) === cancelDrag) {
+                    activeDragCleanups.delete(container);
+                }
+            };
+
             const handlePointerMove = (moveEvent: PointerEvent): void => {
+                if (!container.isConnected) {
+                    cancelDrag();
+                    return;
+                }
                 const hoverIndex = diffLineIndexAtClientY(moveEvent.clientY);
                 if (hoverIndex === null) return;
                 const nextSelection = clampDiffLineSelectionToHunk(activeSelection, lines, hoverIndex);
@@ -314,10 +331,9 @@ function renderPatchContext(
             };
 
             const finishDrag = (): void => {
-                window.removeEventListener("pointermove", handlePointerMove);
-                window.removeEventListener("pointerup", finishDrag);
-                window.removeEventListener("pointercancel", finishDrag);
-                container.classList.remove("patch-context-dragging");
+                const stillConnected = container.isConnected;
+                cancelDrag();
+                if (!stillConnected) return;
                 suppressNextClick = true;
                 setTimeout(() => {
                     suppressNextClick = false;
@@ -325,9 +341,10 @@ function renderPatchContext(
                 viewModel.setCommentSelection(filePath, activeSelection);
             };
 
+            activeDragCleanups.set(container, cancelDrag);
             window.addEventListener("pointermove", handlePointerMove);
             window.addEventListener("pointerup", finishDrag);
-            window.addEventListener("pointercancel", finishDrag);
+            window.addEventListener("pointercancel", cancelDrag);
         };
 
         for (let i = 0; i < lines.length; i += 1) {
@@ -723,6 +740,9 @@ export function mountReviewView(root: HTMLElement, viewModel: ReviewViewModel): 
             && state.kind === "ready"
             && prev.commentSelections !== state.commentSelections;
 
+        if (existingPatch) {
+            activeDragCleanups.get(existingPatch)?.();
+        }
         root.replaceChildren(renderState(state, viewModel, onCloseReturnFocus));
 
         const nextPatch = root.querySelector<HTMLElement>(".patch-context");
@@ -753,7 +773,7 @@ export function mountReviewView(root: HTMLElement, viewModel: ReviewViewModel): 
         if (preservedEditor) {
             const textarea = root.querySelector<HTMLTextAreaElement>(".inline-comment-input");
             if (textarea && textarea.dataset.filePath === preservedEditor.filePath) {
-                textarea.focus();
+                textarea.focus({ preventScroll: true });
                 const maxOffset = textarea.value.length;
                 textarea.setSelectionRange(
                     Math.min(preservedEditor.selectionStart, maxOffset),
@@ -764,5 +784,9 @@ export function mountReviewView(root: HTMLElement, viewModel: ReviewViewModel): 
         }
     });
     void viewModel.load();
-    return unsubscribe;
+    return () => {
+        const patch = root.querySelector<HTMLElement>(".patch-context");
+        if (patch) activeDragCleanups.get(patch)?.();
+        unsubscribe();
+    };
 }
