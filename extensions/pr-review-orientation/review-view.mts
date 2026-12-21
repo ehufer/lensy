@@ -333,11 +333,19 @@ function renderReviewQueue(
     if (state.analysisStatus === "analyzing") {
         node.append(element("p", "muted analysis-note", "Analyzing the fetched patch with Copilot…"));
     }
-    if (state.analysisError) node.append(element("p", "error", state.analysisError));
+    if (state.analysisError) {
+        const failure = element("div", "analysis-failure");
+        failure.setAttribute("role", "alert");
+        failure.append(
+            element("p", "error", state.analysisError),
+            makeButton("Retry analysis", () => void viewModel.analyze()),
+        );
+        node.append(failure);
+    }
     node.append(element(
         "p",
         "muted analysis-note",
-        "The PR description and patch are treated as untrusted data; the current conversation's Copilot tool policy still applies.",
+        "The PR description and patch are treated as untrusted data. Copilot analyzes them with a separate reviewer agent that has no tools; if the runtime does not support that, the analysis runs in this conversation under its tool policy.",
     ));
     fragment.prepend(node);
     return fragment;
