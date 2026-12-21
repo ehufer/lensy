@@ -2,7 +2,7 @@
   "name": "lensy-pr-review-orientation",
   "private": true,
   "scripts": {
-    "build:highlighter": "esbuild scripts/syntax-highlighter-entry.mts --bundle --format=esm --minify --outfile=extensions/pr-review-orientation/syntax-highlighter.mjs",
+    "build:highlighter": "node scripts/build-highlighter.mjs",
     "build:extension": "npm run build:highlighter && tsc --project tsconfig.json",
     "typecheck": "tsc --project tsconfig.json --noEmit",
     "test": "npm run build:extension && node --test \"extensions/pr-review-orientation/test/*.test.mjs\"",

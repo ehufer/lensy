@@ -123,3 +123,24 @@ test("preserves multi-line syntax state across diff hunks without altering text"
     assert.ok(highlighted[3]!.some(({ kind, text }) => kind === "comment" && text.includes("new comment */")));
     assert.ok(highlighted[4]!.some(({ kind, text }) => kind === "keyword" && text === "const"));
 });
+
+test("ignores inherited Object.prototype names when resolving language from path", () => {
+    for (const path of ["constructor", "__proto__", "toString", "dir/valueOf"]) {
+        assert.deepEqual(highlightCode("const x = 1;", path), [{ kind: "plain", text: "const x = 1;" }]);
+    }
+});
+
+test("preserves multi-line highlighting across no-newline-at-EOF markers within a hunk", () => {
+    const lines = parseUnifiedDiff([
+        "@@ -1,2 +1,2 @@",
+        " /* multi-line",
+        "-   old comment */",
+        "\\ No newline at end of file",
+        "+   new comment */",
+    ].join("\n"));
+
+    const highlighted = highlightDiffLines(lines, "src/example.ts");
+    assert.ok(highlighted[2]!.some(({ kind, text }) => kind === "comment" && text.includes("old comment */")));
+    assert.deepEqual(highlighted[3], [{ kind: "plain", text: "\\ No newline at end of file" }]);
+    assert.ok(highlighted[4]!.some(({ kind, text }) => kind === "comment" && text.includes("new comment */")));
+});
