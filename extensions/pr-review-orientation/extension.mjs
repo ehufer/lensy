@@ -1,11 +1,73 @@
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { CanvasError, createCanvas, joinSession, } from "@microsoft/copilot-sdk/extension";
+import { CanvasError, createCanvas, defineWorkflow, joinSession, } from "@microsoft/copilot-sdk/extension";
 import manifest from "./extension.json" with { type: "json" };
 import { createGitHubRepository } from "./github-repository.mjs";
-import { buildReviewAnalysisPrompt, createReviewAnalysisResponseSchema, } from "./review-analysis.mjs";
+import { buildReviewAnalysisPrompt, reviewAnalysisResponseJsonSchema, reviewerAgentInstructions, } from "./review-analysis.mjs";
+import { analysisAgentTimeoutSeconds, runReviewAnalysis } from "./review-analysis-runner.mjs";
 import { parsePullRequestTarget, } from "./review-contract.mjs";
 import { serveReviewPage } from "./review-page.mjs";
 const instances = new Map();
+// Prompts stay in memory so the patch is not copied into the journaled workflow arguments.
+const pendingAnalysisPrompts = new Map();
+const reviewAnalysisWorkflow = defineWorkflow({
+    meta: {
+        name: "pr-review-orientation-analysis",
+        description: "Analyze pull request patches for the Interactive PR Review canvas with one tool-less reviewer agent.",
+        phases: [{ title: "Analyze patch" }],
+        argsSchema: {
+            type: "object",
+            required: ["requestId"],
+            properties: { requestId: { type: "string" } },
+        },
+        limits: { maxTotalSubagents: 1 },
+    },
+    agents: {
+        reviewer: {
+            name: "pr-review-orientation-reviewer",
+            displayName: "PR review analyst",
+            description: "Reviews supplied pull request patches without tools.",
+            prompt: reviewerAgentInstructions,
+            tools: [],
+            infer: false,
+        },
+    },
+    run: async (context) => {
+        const prompt = pendingAnalysisPrompts.get(context.args.requestId);
+        if (prompt === undefined)
+            return null;
+        const reviewer = context.agents.reviewer;
+        if (!reviewer)
+            throw new Error("The tool-less reviewer agent is not registered for this workflow.");
+        const analysis = await context.agent(prompt, {
+            label: "Analyze patch",
+            agent: reviewer,
+            schema: reviewAnalysisResponseJsonSchema,
+            timeoutSeconds: analysisAgentTimeoutSeconds,
+        });
+        return (analysis ?? null);
+    },
+});
+let extensionSession;
+function workflowAnalysisPort() {
+    const workflowApi = extensionSession?.workflow;
+    if (!workflowApi)
+        return undefined;
+    return async (prompt) => {
+        const requestId = randomUUID();
+        pendingAnalysisPrompts.set(requestId, prompt);
+        try {
+            return await workflowApi.run(reviewAnalysisWorkflow, {
+                args: { requestId },
+                notifyOnComplete: false,
+                logPhaseNames: false,
+            });
+        }
+        finally {
+            pendingAnalysisPrompts.delete(requestId);
+        }
+    };
+}
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -65,9 +127,6 @@ async function analyzeInstance(instance) {
     if (!review) {
         return { ok: false, error: instance.error ?? "Pull request data is not available." };
     }
-    if (!copilotSession) {
-        return { ok: false, error: "The active Copilot session is not available for review analysis." };
-    }
     const analysisPromise = (async () => {
         const diffResult = await createGitHubRepository(instance.workingDirectory).loadDiff(review, undefined);
         if (!diffResult.ok)
@@ -78,26 +137,15 @@ async function analyzeInstance(instance) {
                 error: diffResult.value.note ?? "GitHub did not provide text patches to analyze.",
             };
         }
-        try {
-            const analysis = await copilotSession.sendAndWait({
-                prompt: buildReviewAnalysisPrompt(review, diffResult.value),
-                displayPrompt: "Analyze pull request patches for the review canvas",
-                maxToolTurns: 1,
-            }, createReviewAnalysisResponseSchema(diffResult.value), 120_000);
-            if (!analysis) {
-                return { ok: false, error: "Copilot did not return review analysis." };
-            }
-            if (instance.review !== review) {
-                return { ok: false, error: "Pull request data changed during analysis. Analyze the refreshed patch again." };
-            }
-            return { ok: true, value: analysis };
+        const analysis = await runReviewAnalysis({ workflow: workflowAnalysisPort(), conversation: copilotSession }, {
+            prompt: buildReviewAnalysisPrompt(review, diffResult.value),
+            diff: diffResult.value,
+            responseJsonSchema: reviewAnalysisResponseJsonSchema,
+        });
+        if (analysis.ok && instance.review !== review) {
+            return { ok: false, error: "Pull request data changed during analysis. Analyze the refreshed patch again." };
         }
-        catch {
-            return {
-                ok: false,
-                error: "Copilot could not complete the review analysis. Refresh the pull request and try again.",
-            };
-        }
+        return analysis;
     })();
     instance.analysisPromise = analysisPromise;
     try {
@@ -250,7 +298,8 @@ const actionHandlers = {
 const [declaration] = manifest.canvases;
 if (!declaration)
     throw new Error("PR Review canvas declaration is missing from extension.json.");
-await joinSession({
+extensionSession = await joinSession({
+    workflows: [reviewAnalysisWorkflow],
     canvases: {
         definitions: [
             createCanvas({

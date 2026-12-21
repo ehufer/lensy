@@ -92,6 +92,7 @@ const html = `<!doctype html>
       .file-stats { flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
       .added { color: var(--review-green); }
       .removed { color: var(--review-red); }
+      .analysis-failure { display: grid; gap: 8px; justify-items: start; }
       .error, .refresh-error { padding: 14px; border: 1px solid var(--review-red-muted); border-radius: 8px; background: var(--review-red-muted); }
       .empty { color: var(--review-fg-muted); }
       .review-summary { font-size: 15px; line-height: 1.55; }

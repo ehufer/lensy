@@ -41,7 +41,7 @@ export function createPreviewService(fixture: ReviewFixture, state: PreviewState
         if (route === "POST /api/analyze") {
             if (state === "analyzing") return new Promise<never>(() => {});
             if (state === "analysis-error") {
-                return { status: 503, body: { error: "Preview: Copilot could not complete the review analysis." } };
+                return { status: 503, body: { error: "Preview: Copilot did not finish the analysis within 5 minutes. Large pull requests can take longer; retry the analysis." } };
             }
             if (rawAnalysis === null) {
                 return {
