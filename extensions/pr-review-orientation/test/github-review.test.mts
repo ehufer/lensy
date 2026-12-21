@@ -95,8 +95,8 @@ test("appends a single-line LEFT comment to the viewer's existing pending review
                             reviews: {
                                 pageInfo: { hasNextPage: false },
                                 nodes: [
-                                    { id: "PRR_other", state: "PENDING", author: { login: "bob" } },
-                                    { id: "PRR_mine", state: "PENDING", author: { login: "Alice" } },
+                                    { id: "PRR_other", state: "PENDING", commit: { oid: "abc123" }, author: { login: "bob" } },
+                                    { id: "PRR_mine", state: "PENDING", commit: { oid: "abc123" }, author: { login: "Alice" } },
                                 ],
                             },
                         },
@@ -198,6 +198,38 @@ test("rejects without mutating when headRefOid is stale or multiple pending revi
     assert.equal(ambiguousResult.ok, false);
     assert.equal(mutated, false);
     if (!ambiguousResult.ok) assert.match(ambiguousResult.error, /More than one pending review/i);
+
+    const staleReviewCommit: Graphql = async (_query, _variables, mutation) => {
+        if (mutation) mutated = true;
+        return {
+            ok: true,
+            value: {
+                viewer: { login: "alice" },
+                repository: {
+                    pullRequest: {
+                        id: "PR_1",
+                        headRefOid: "abc123",
+                        reviews: {
+                            pageInfo: { hasNextPage: false },
+                            nodes: [
+                                { id: "PRR_old", state: "PENDING", commit: { oid: "older000" }, author: { login: "alice" } },
+                            ],
+                        },
+                    },
+                },
+            },
+        };
+    };
+
+    const staleReviewResult = await stageReviewComment(review, {
+        path: "src/app.ts",
+        body: "Check",
+        line: 11,
+        side: "LEFT",
+    }, undefined, staleReviewCommit);
+    assert.equal(staleReviewResult.ok, false);
+    assert.equal(mutated, false);
+    if (!staleReviewResult.ok) assert.match(staleReviewResult.error, /older commit/i);
 });
 
 test("reports unconfirmed staging when GitHub does not return a PENDING review state", async () => {

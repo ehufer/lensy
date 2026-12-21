@@ -155,12 +155,15 @@ function renderInlineCommentBox(filePath, selection, draft, lines, state, viewMo
     });
     const footer = element("div", "inline-comment-footer");
     const commentStatus = state.commentStatus?.filePath === filePath ? state.commentStatus : null;
-    const stageable = isStageableSelection(selection, lines);
+    const truncated = Boolean(state.diffContexts[filePath]?.truncated);
+    const stageable = !truncated && isStageableSelection(selection, lines);
     const statusClass = commentStatus?.kind === "error"
         ? "inline-comment-status inline-comment-status-error"
         : "inline-comment-status";
-    const status = element("span", statusClass, commentStatus?.message
-        ?? (stageable ? "Staged comments can be reviewed and submitted on GitHub." : "Select a same-side range to stage on GitHub."));
+    const defaultStatusMessage = truncated
+        ? "Patch is truncated — comment directly on GitHub instead."
+        : (stageable ? "Staged comments can be reviewed and submitted on GitHub." : "Select a same-side range to stage on GitHub.");
+    const status = element("span", statusClass, commentStatus?.message ?? defaultStatusMessage);
     status.id = statusId;
     const actions = element("div", "inline-comment-actions");
     const cancelButton = makeButton("Cancel", cancelSelection);
@@ -172,7 +175,9 @@ function renderInlineCommentBox(filePath, selection, draft, lines, state, viewMo
     const sendToPr = element("button", "", "Send to PR");
     sendToPr.type = "button";
     sendToPr.disabled = !stageable || state.refreshing || state.commentStatus?.kind === "staging";
-    sendToPr.title = stageable ? "Stage in your GitHub pending review" : "Select a same-side range within one hunk";
+    sendToPr.title = truncated
+        ? "Patch is truncated — comment on GitHub instead"
+        : (stageable ? "Stage in your GitHub pending review" : "Select a same-side range within one hunk");
     sendToPr.addEventListener("click", () => { void viewModel.stageComment(filePath); });
     actions.append(cancelButton, sendToCopilot, sendToPr);
     footer.append(status, actions);

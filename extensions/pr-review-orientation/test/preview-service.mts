@@ -35,7 +35,9 @@ export function createPreviewService(fixture: ReviewFixture, state: PreviewState
                 return { status: 404, body: { error: "Preview: the patch could not be loaded." } };
             }
             const diff = buildDiffContext(review, filePath, files);
-            return diff.ok ? { status: 200, body: { diff: diff.value } } : { status: 404, body: { error: diff.error } };
+            return diff.ok
+                ? { status: 200, body: { diff: { ...diff.value, patchId: `preview-${filePath}` } } }
+                : { status: 404, body: { error: diff.error } };
         }
 
         if (route === "POST /api/analyze") {

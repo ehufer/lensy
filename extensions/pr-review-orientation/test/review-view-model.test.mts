@@ -398,7 +398,7 @@ test("stages inline comments, retains drafts, and clears status when edited", as
     assert.equal(state.stagedComments[0]?.body, "Check both lines");
     assert.equal(state.stagedComments[1]?.body, "Why remove old?");
 
-    // Cancelling discards the draft and selection so the next box opens clean.
+        // Cancelling discards the draft and selection so the next box opens clean.
     viewModel.selectCommentLine("src/routes.ts", lines, 1);
     viewModel.setCommentDraft("src/routes.ts", "Abandon this");
     viewModel.cancelComment("src/routes.ts");
@@ -407,5 +407,74 @@ test("stages inline comments, retains drafts, and clears status when edited", as
     if (state.kind !== "ready") return;
     assert.equal(state.commentSelections["src/routes.ts"], undefined);
     assert.equal(state.commentDrafts["src/routes.ts"], undefined);
+
+    // Refresh clears local Pending cards so submitted/discarded GitHub reviews are not shown as still pending.
+    await viewModel.refresh();
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.stagedComments.length, 0);
+});
+
+test("preserves edits made while a staging request is in flight and forwards patchId", async () => {
+    const review = makeReview("In-flight edit preservation");
+    const analysis = makeAnalysis();
+    const patch = [
+        "@@ -10,2 +10,3 @@",
+        " const a = 1;",
+        "-const old = 2;",
+        "+const b = 2;",
+        "+const c = 3;",
+    ].join("\n");
+    const lines = parseUnifiedDiff(patch);
+    let resolveStage: ((result: { ok: true; value: undefined }) => void) | undefined;
+    let receivedPatchId: string | undefined;
+    const api: ReviewApi = {
+        load: async () => ({ ok: true, value: review }),
+        refresh: async () => ({ ok: true, value: review }),
+        analyze: async () => ({ ok: true, value: analysis }),
+        loadDiff: async (filePath) => ({
+            ok: true,
+            value: {
+                pullRequestUrl: review.url,
+                selectedFile: filePath,
+                patch,
+                filePatches: [{ path: filePath, patch }],
+                includedFiles: 1,
+                totalFiles: 1,
+                omittedFiles: 0,
+                truncated: false,
+                note: null,
+                patchId: "patch-token-1",
+            },
+        }),
+        stageComment: (_filePath, _body, _startIndex, _endIndex, patchId) => {
+            receivedPatchId = patchId;
+            return new Promise((resolve) => {
+                resolveStage = resolve;
+            });
+        },
+    };
+    const viewModel = createReviewViewModel(api);
+    await viewModel.load();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    viewModel.selectCommentLine("src/routes.ts", lines, 3);
+    viewModel.setCommentDraft("src/routes.ts", "Original comment");
+    const pendingStage = viewModel.stageComment("src/routes.ts");
+
+    // While the request is in flight, the reviewer edits the draft (or starts another comment).
+    viewModel.setCommentDraft("src/routes.ts", "Follow-up edit not yet sent");
+    resolveStage?.({ ok: true, value: undefined });
+    await pendingStage;
+
+    const state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(receivedPatchId, "patch-token-1");
+    assert.equal(state.stagedComments.length, 1);
+    assert.equal(state.stagedComments[0]?.body, "Original comment");
+    assert.equal(state.commentDrafts["src/routes.ts"], "Follow-up edit not yet sent");
+    assert.equal(state.commentSelections["src/routes.ts"]?.start.diffLineIndex, 3);
 });
 

@@ -201,10 +201,11 @@ async function startServer(instance) {
             }
             const result = await createGitHubRepository(instance.workingDirectory).loadDiff(review, filePath);
             if (result.ok) {
+                const diffWithId = { ...result.value, patchId: randomUUID() };
                 if (instance.review === review) {
-                    instance.patches.set(filePath, result.value);
+                    instance.patches.set(filePath, diffWithId);
                 }
-                sendJson(response, 200, { diff: result.value });
+                sendJson(response, 200, { diff: diffWithId });
             }
             else {
                 sendJson(response, 404, { error: result.error });
@@ -277,6 +278,7 @@ async function startServer(instance) {
                 }
                 if (!isRecord(input) || typeof input.filePath !== "string"
                     || typeof input.body !== "string" || !input.body.trim()
+                    || typeof input.patchId !== "string" || !input.patchId
                     || !Number.isSafeInteger(input.startIndex) || !Number.isSafeInteger(input.endIndex)
                     || typeof input.startIndex !== "number" || typeof input.endIndex !== "number") {
                     sendJson(response, 400, { error: "Provide a comment and valid selected lines." });
@@ -285,8 +287,16 @@ async function startServer(instance) {
                 const review = instance.review;
                 const diff = instance.patches.get(input.filePath);
                 const patch = diff?.filePatches.find((file) => file.path === input.filePath)?.patch;
-                if (!review || !patch || diff.truncated || !review.files.some((file) => file.path === input.filePath)) {
+                if (!review || !diff || !patch || !review.files.some((file) => file.path === input.filePath)) {
                     sendJson(response, 409, { error: "Reload the file patch before staging." });
+                    return;
+                }
+                if (diff.truncated) {
+                    sendJson(response, 400, { error: "This file patch is truncated. Comment directly on GitHub instead." });
+                    return;
+                }
+                if (!diff.patchId || diff.patchId !== input.patchId) {
+                    sendJson(response, 409, { error: "The file patch changed. Reload the file patch before staging." });
                     return;
                 }
                 const lines = parseUnifiedDiff(patch);

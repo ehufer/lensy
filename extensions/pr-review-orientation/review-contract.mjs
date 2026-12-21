@@ -120,7 +120,8 @@ export function isDiffContext(value) {
         && isNonNegativeInteger(value.totalFiles)
         && isNonNegativeInteger(value.omittedFiles)
         && typeof value.truncated === "boolean"
-        && (value.note === null || isString(value.note));
+        && (value.note === null || isString(value.note))
+        && (value.patchId === undefined || (isString(value.patchId) && value.patchId.length > 0));
 }
 export function isReviewBrief(value) {
     if (!isRecord(value))

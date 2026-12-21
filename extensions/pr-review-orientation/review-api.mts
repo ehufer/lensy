@@ -83,14 +83,20 @@ export function createReviewApi(fetchPort: FetchPort = (input, init) => fetch(in
         }
     }
 
-    async function stageComment(filePath: string, body: string, startIndex: number, endIndex: number): Promise<Result<void>> {
+    async function stageComment(
+        filePath: string,
+        body: string,
+        startIndex: number,
+        endIndex: number,
+        patchId?: string,
+    ): Promise<Result<void>> {
         try {
             const token = typeof document === "undefined"
                 ? "" : document.querySelector<HTMLMetaElement>('meta[name="review-token"]')?.content ?? "";
             const response = await fetchPort("/api/stage-comment", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", "X-Review-Token": token },
-                body: JSON.stringify({ filePath, body, startIndex, endIndex }),
+                body: JSON.stringify({ filePath, body, startIndex, endIndex, ...(patchId ? { patchId } : {}) }),
             });
             const payload: unknown = await response.json();
             if (!response.ok || !isRecord(payload) || payload.staged !== true) {

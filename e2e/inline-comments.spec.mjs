@@ -25,13 +25,25 @@ test.describe("Inline diff comments", () => {
         await expect(cards.first().locator(".inline-comment-body")).toHaveText("First inline review comment");
         await expect(cards.first().getByRole("link", { name: "View on GitHub" })).toBeVisible();
 
-        // 2. Click another added line and Shift+click the next line for a multi-line comment.
-        await addedLines.nth(1).click();
-        await addedLines.nth(2).click({ modifiers: ["Shift"] });
+        // 2. Select two adjacent added lines in the SAME hunk for a true multi-line comment and verify the POST body.
+        const firstAdjacentAdded = page.locator(".patch-line-added:has(+ .patch-line-added)").first();
+        await expect(firstAdjacentAdded).toBeVisible();
+        const firstAdjacentIdx = Number(await firstAdjacentAdded.getAttribute("data-diff-line-index"));
+        const secondAdjacentAdded = page.locator(`.patch-line[data-diff-line-index="${firstAdjacentIdx + 1}"] .patch-select-button`);
+        await firstAdjacentAdded.locator(".patch-select-button").click();
+        await secondAdjacentAdded.click({ modifiers: ["Shift"] });
         await expect(textarea).toBeVisible();
         await expect(textarea).toHaveValue("");
         await textarea.fill("Second multi-line comment");
-        await page.getByRole("button", { name: "Send to PR" }).click();
+        const [stageRequest] = await Promise.all([
+            page.waitForRequest((req) => req.url().endsWith("/api/stage-comment") && req.method() === "POST"),
+            page.getByRole("button", { name: "Send to PR" }).click(),
+        ]);
+        const stagePayload = stageRequest.postDataJSON();
+        expect(stagePayload.startIndex).toBe(firstAdjacentIdx);
+        expect(stagePayload.endIndex).toBe(firstAdjacentIdx + 1);
+        expect(typeof stagePayload.patchId).toBe("string");
+        expect(stagePayload.patchId.length).toBeGreaterThan(0);
 
         // Both hardened cards remain visible in the same file.
         await expect(page.locator(".inline-comment-box")).toHaveCount(0);

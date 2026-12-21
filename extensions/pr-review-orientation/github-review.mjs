@@ -7,7 +7,7 @@ const lookupQuery = `query($owner:String!,$repo:String!,$number:Int!) {
       id headRefOid
       reviews(first:100,states:PENDING) {
         pageInfo { hasNextPage }
-        nodes { id state author { login } }
+        nodes { id state commit { oid } author { login } }
       }
     }
   }
@@ -120,6 +120,17 @@ export async function stageReviewComment(review, comment, cwd, graphql) {
         ...(comment.startLine === undefined ? {} : { startLine: comment.startLine, startSide: comment.side }),
     };
     const existing = pending[0];
+    if (existing && record(existing)) {
+        const reviewCommitOid = record(existing.commit) && typeof existing.commit.oid === "string"
+            ? existing.commit.oid
+            : null;
+        if (!reviewCommitOid || reviewCommitOid !== review.headRefOid) {
+            return {
+                ok: false,
+                error: "Your pending review on GitHub targets an older commit. Submit or discard it on GitHub before staging.",
+            };
+        }
+    }
     const result = await call(existing ? appendQuery : createQuery, {
         input: existing && record(existing)
             ? { pullRequestReviewId: existing.id, ...thread }

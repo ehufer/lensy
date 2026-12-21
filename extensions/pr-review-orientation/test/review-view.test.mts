@@ -202,3 +202,28 @@ test("DOM: Cancel discards draft so opening another line shows a blank composer,
         unmount();
     });
 });
+
+test("DOM: disables Send to PR and directs to GitHub for truncated patches", async () => {
+    await withDom(async (root) => {
+        const baseApi = makeApi(async () => ({ ok: true, value: undefined }));
+        const api: ReviewApi = {
+            ...baseApi,
+            loadDiff: async (filePath) => {
+                const result = await baseApi.loadDiff(filePath);
+                return result.ok ? { ok: true, value: { ...result.value, truncated: true } } : result;
+            },
+        };
+        const viewModel = createReviewViewModel(api);
+        const unmount = mountReviewView(root, viewModel);
+        await viewModel.load();
+        await flush();
+
+        root.querySelector<HTMLButtonElement>('.patch-line[data-diff-line-index="3"] .patch-select-button')?.click();
+        const send = Array.from(root.querySelectorAll<HTMLButtonElement>(".inline-comment-actions button"))
+            .find((b) => b.textContent === "Send to PR");
+        assert.ok(send);
+        assert.equal(send.disabled, true);
+        assert.match(root.querySelector(".inline-comment-status")?.textContent ?? "", /truncated.*GitHub/i);
+        unmount();
+    });
+});

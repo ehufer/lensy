@@ -73,7 +73,7 @@ test("stages inline comments via POST /api/stage-comment and surfaces failures",
         return new Response(JSON.stringify({ staged: true }), { status: 200 });
     });
 
-    const okResult = await api.stageComment?.("src/app.ts", "Check this", 3, 4);
+    const okResult = await api.stageComment?.("src/app.ts", "Check this", 3, 4, "patch-abc");
     assert.deepEqual(okResult, { ok: true, value: undefined });
     assert.equal(calls[0]?.url, "/api/stage-comment");
     assert.equal(calls[0]?.init?.method, "POST");
@@ -82,6 +82,7 @@ test("stages inline comments via POST /api/stage-comment and surfaces failures",
         body: "Check this",
         startIndex: 3,
         endIndex: 4,
+        patchId: "patch-abc",
     });
 
     const failingApi = createReviewApi(async () => {

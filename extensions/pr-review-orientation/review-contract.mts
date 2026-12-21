@@ -99,6 +99,7 @@ export interface DiffContext {
     readonly omittedFiles: number;
     readonly truncated: boolean;
     readonly note: string | null;
+    readonly patchId?: string;
 }
 
 const success = <T,>(value: T): Result<T> => ({ ok: true, value });
@@ -235,7 +236,8 @@ export function isDiffContext(value: unknown): value is DiffContext {
         && isNonNegativeInteger(value.totalFiles)
         && isNonNegativeInteger(value.omittedFiles)
         && typeof value.truncated === "boolean"
-        && (value.note === null || isString(value.note));
+        && (value.note === null || isString(value.note))
+        && (value.patchId === undefined || (isString(value.patchId) && value.patchId.length > 0));
 }
 
 export function isReviewBrief(value: unknown): value is ReviewBrief {
