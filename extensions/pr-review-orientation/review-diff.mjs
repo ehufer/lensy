@@ -293,3 +293,120 @@ export function highlightDiffLines(lines, path) {
     }
     return result;
 }
+function hunkIndexAt(lines, diffLineIndex) {
+    let hunkIndex = -1;
+    for (let i = 0; i <= diffLineIndex && i < lines.length; i += 1) {
+        if (lines[i].kind === "hunk")
+            hunkIndex += 1;
+    }
+    return hunkIndex < 0 ? 0 : hunkIndex;
+}
+export function diffLineTargetAt(lines, diffLineIndex) {
+    const line = lines[diffLineIndex];
+    if (!line)
+        return null;
+    if (line.kind === "removed" && line.oldLineNumber !== null) {
+        return {
+            diffLineIndex,
+            hunkIndex: hunkIndexAt(lines, diffLineIndex),
+            kind: "removed",
+            side: "LEFT",
+            line: line.oldLineNumber,
+            oldLineNumber: line.oldLineNumber,
+            newLineNumber: null,
+        };
+    }
+    if ((line.kind === "added" || line.kind === "context") && line.newLineNumber !== null) {
+        return {
+            diffLineIndex,
+            hunkIndex: hunkIndexAt(lines, diffLineIndex),
+            kind: line.kind,
+            side: "RIGHT",
+            line: line.newLineNumber,
+            oldLineNumber: line.oldLineNumber,
+            newLineNumber: line.newLineNumber,
+        };
+    }
+    return null;
+}
+function selectionBetween(filePath, anchor, target) {
+    const [start, end] = anchor.diffLineIndex <= target.diffLineIndex
+        ? [anchor, target]
+        : [target, anchor];
+    return {
+        filePath,
+        hunkIndex: anchor.hunkIndex,
+        anchor,
+        start,
+        end,
+    };
+}
+export function createDiffLineSelection(filePath, lines, diffLineIndex) {
+    const target = diffLineTargetAt(lines, diffLineIndex);
+    return target ? selectionBetween(filePath, target, target) : null;
+}
+export function extendDiffLineSelection(current, lines, targetIndex) {
+    const target = diffLineTargetAt(lines, targetIndex);
+    if (!target)
+        return current;
+    if (target.hunkIndex !== current.hunkIndex) {
+        return selectionBetween(current.filePath, target, target);
+    }
+    return selectionBetween(current.filePath, current.anchor, target);
+}
+export function clampDiffLineSelectionToHunk(current, lines, hoverIndex) {
+    const direct = diffLineTargetAt(lines, hoverIndex);
+    if (direct && direct.hunkIndex === current.hunkIndex) {
+        return selectionBetween(current.filePath, current.anchor, direct);
+    }
+    let firstInHunk = null;
+    let lastInHunk = null;
+    let closestInHunk = null;
+    let closestDistance = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < lines.length; i += 1) {
+        const candidate = diffLineTargetAt(lines, i);
+        if (!candidate || candidate.hunkIndex !== current.hunkIndex)
+            continue;
+        if (!firstInHunk)
+            firstInHunk = candidate;
+        lastInHunk = candidate;
+        const distance = Math.abs(i - hoverIndex);
+        if (distance < closestDistance) {
+            closestDistance = distance;
+            closestInHunk = candidate;
+        }
+    }
+    if (!firstInHunk || !lastInHunk)
+        return current;
+    if (hoverIndex <= firstInHunk.diffLineIndex) {
+        return selectionBetween(current.filePath, current.anchor, firstInHunk);
+    }
+    if (hoverIndex >= lastInHunk.diffLineIndex) {
+        return selectionBetween(current.filePath, current.anchor, lastInHunk);
+    }
+    return closestInHunk
+        ? selectionBetween(current.filePath, current.anchor, closestInHunk)
+        : current;
+}
+export function isDiffLineSelected(selection, diffLineIndex, line) {
+    if (!selection)
+        return false;
+    if (line.kind !== "added" && line.kind !== "removed" && line.kind !== "context")
+        return false;
+    return diffLineIndex >= selection.start.diffLineIndex && diffLineIndex <= selection.end.diffLineIndex;
+}
+export function formatDiffSelectionLabel(selection) {
+    const { start, end } = selection;
+    if (start.diffLineIndex === end.diffLineIndex) {
+        return start.side === "LEFT" ? `Old line ${start.line}` : `Line ${start.line}`;
+    }
+    if (start.side === "LEFT" && end.side === "LEFT") {
+        return `Old lines ${start.line}–${end.line}`;
+    }
+    if (start.side === "RIGHT" && end.side === "RIGHT") {
+        return `Lines ${start.line}–${end.line}`;
+    }
+    const startLabel = start.side === "LEFT" ? `Old line ${start.line}` : `Line ${start.line}`;
+    const endLabel = end.side === "LEFT" ? `old line ${end.line}` : `line ${end.line}`;
+    return `${startLabel} – ${endLabel}`;
+}
