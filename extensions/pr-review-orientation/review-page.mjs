@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 const viewModules = new Map([
+    ["/changed-files.mjs", new URL("./changed-files.mjs", import.meta.url)],
     ["/review-api.mjs", new URL("./review-api.mjs", import.meta.url)],
     ["/review-contract.mjs", new URL("./review-contract.mjs", import.meta.url)],
     ["/review-diff.mjs", new URL("./review-diff.mjs", import.meta.url)],

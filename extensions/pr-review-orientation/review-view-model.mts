@@ -1,3 +1,4 @@
+import { classifyChangedFiles } from "./changed-files.mjs";
 import type { DiffContext, Result, ReviewAnalysis, ReviewBrief } from "./review-contract.mjs";
 
 export interface ReviewApi {
@@ -9,41 +10,26 @@ export interface ReviewApi {
 
 export interface ReviewSnippet {
     readonly path: string;
-    readonly generatedOutputPath?: string;
+    readonly generatedOutputPaths?: readonly string[];
 }
 
+/** One snippet per source file; a generated output joins its source's snippet instead of getting its own. */
 export function reviewSnippetsForFiles(filePaths: readonly string[]): ReviewSnippet[] {
-    const availablePaths = new Set(filePaths);
-    const seenPaths = new Set<string>();
-    const snippets: ReviewSnippet[] = [];
-
-    for (const filePath of filePaths) {
-        if (seenPaths.has(filePath)) continue;
-
-        if (filePath.endsWith(".mjs")) {
-            const sourcePath = `${filePath.slice(0, -4)}.mts`;
-            if (availablePaths.has(sourcePath)) {
-                snippets.push({ path: sourcePath, generatedOutputPath: filePath });
-                seenPaths.add(sourcePath);
-                seenPaths.add(filePath);
-                continue;
-            }
-        }
-
-        if (filePath.endsWith(".mts")) {
-            const generatedOutputPath = `${filePath.slice(0, -4)}.mjs`;
-            if (availablePaths.has(generatedOutputPath)) {
-                snippets.push({ path: filePath, generatedOutputPath });
-                seenPaths.add(filePath);
-                seenPaths.add(generatedOutputPath);
-                continue;
-            }
-        }
-
-        snippets.push({ path: filePath });
-        seenPaths.add(filePath);
+    const classifications = classifyChangedFiles([...new Set(filePaths)]);
+    const outputsBySource = new Map<string, string[]>();
+    for (const { path, sourcePath } of classifications) {
+        if (sourcePath) outputsBySource.set(sourcePath, [...outputsBySource.get(sourcePath) ?? [], path]);
     }
 
+    const emitted = new Set<string>();
+    const snippets: ReviewSnippet[] = [];
+    for (const { path, sourcePath } of classifications) {
+        const snippetPath = sourcePath ?? path;
+        if (emitted.has(snippetPath)) continue;
+        emitted.add(snippetPath);
+        const generatedOutputPaths = outputsBySource.get(snippetPath);
+        snippets.push(generatedOutputPaths ? { path: snippetPath, generatedOutputPaths } : { path: snippetPath });
+    }
     return snippets;
 }
 

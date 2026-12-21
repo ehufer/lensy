@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 
 const viewModules = new Map<string, URL>([
+    ["/changed-files.mjs", new URL("./changed-files.mjs", import.meta.url)],
     ["/review-api.mjs", new URL("./review-api.mjs", import.meta.url)],
     ["/review-contract.mjs", new URL("./review-contract.mjs", import.meta.url)],
     ["/review-diff.mjs", new URL("./review-diff.mjs", import.meta.url)],

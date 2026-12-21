@@ -211,10 +211,10 @@ function renderChangeFile(
     const node = document.createDocumentFragment();
     const heading = element("div", "snippet-heading");
     heading.append(fileLink(fileForPath(snippet.path, state.review)));
-    if (snippet.generatedOutputPath) {
+    if (snippet.generatedOutputPaths) {
         heading.append(
             element("span", "muted", "Generated output:"),
-            fileLink(fileForPath(snippet.generatedOutputPath, state.review)),
+            ...snippet.generatedOutputPaths.map((path) => fileLink(fileForPath(path, state.review))),
         );
     }
     node.append(heading, renderPatchContext(snippet.path, state, viewModel));
@@ -291,9 +291,12 @@ function renderReviewQueue(
         if (state.analysis.coverage.note) {
             node.append(element("p", "analysis-note", state.analysis.coverage.note));
         }
-        if (state.analysis.coverage.omittedFiles > 0 || state.analysis.coverage.truncated) {
-            const coverage = `${state.analysis.coverage.includedFiles} of ${state.analysis.coverage.totalFiles} text patches included`;
-            node.append(element("p", "analysis-note", `${coverage}${state.analysis.coverage.truncated ? " · patch output truncated" : ""}`));
+        const { coverage } = state.analysis;
+        if (coverage.omittedFiles > 0 || coverage.truncated || coverage.generatedFiles > 0) {
+            const parts = [`Copilot read ${coverage.includedFiles} of ${coverage.totalFiles} changed files`];
+            if (coverage.generatedFiles > 0) parts.push(`${coverage.generatedFiles} generated (source read instead)`);
+            if (coverage.truncated) parts.push("some patches truncated");
+            node.append(element("p", "analysis-note", parts.join(" · ")));
         }
         if (state.analysis.verificationNote) {
             node.append(element("p", "analysis-note", state.analysis.verificationNote));

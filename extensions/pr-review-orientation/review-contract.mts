@@ -55,6 +55,8 @@ export interface ReviewAnalysisCoverage {
     readonly includedFiles: number;
     readonly totalFiles: number;
     readonly omittedFiles: number;
+    /** Generated outputs left out of the analysis because their source in the same pull request was analyzed. */
+    readonly generatedFiles: number;
     readonly truncated: boolean;
     readonly note: string | null;
 }
@@ -86,6 +88,13 @@ export interface ReviewBrief {
 export interface DiffFilePatch {
     readonly path: string;
     readonly patch: string;
+    /** Set when only the beginning of the file's patch fit in the patch budget. */
+    readonly truncated?: boolean;
+}
+
+export interface GeneratedOutput {
+    readonly path: string;
+    readonly sourcePath: string;
 }
 
 export interface DiffContext {
@@ -96,6 +105,8 @@ export interface DiffContext {
     readonly includedFiles: number;
     readonly totalFiles: number;
     readonly omittedFiles: number;
+    /** Generated outputs skipped because their source is part of the same file set. */
+    readonly generatedOutputs: readonly GeneratedOutput[];
     readonly truncated: boolean;
     readonly note: string | null;
 }
@@ -213,6 +224,7 @@ export function isReviewAnalysis(value: unknown): value is ReviewAnalysis {
         && isNonNegativeInteger(coverage.includedFiles)
         && isNonNegativeInteger(coverage.totalFiles)
         && isNonNegativeInteger(coverage.omittedFiles)
+        && isNonNegativeInteger(coverage.generatedFiles)
         && typeof coverage.truncated === "boolean"
         && (coverage.note === null || isString(coverage.note))
         && (value.verificationNote === null || isString(value.verificationNote));
@@ -220,7 +232,13 @@ export function isReviewAnalysis(value: unknown): value is ReviewAnalysis {
 
 function isDiffFilePatch(value: unknown): value is DiffFilePatch {
     if (!isRecord(value)) return false;
-    return isString(value.path) && isString(value.patch);
+    return isString(value.path)
+        && isString(value.patch)
+        && (value.truncated === undefined || typeof value.truncated === "boolean");
+}
+
+function isGeneratedOutput(value: unknown): value is GeneratedOutput {
+    return isRecord(value) && isString(value.path) && isString(value.sourcePath);
 }
 
 export function isDiffContext(value: unknown): value is DiffContext {
@@ -233,6 +251,8 @@ export function isDiffContext(value: unknown): value is DiffContext {
         && isNonNegativeInteger(value.includedFiles)
         && isNonNegativeInteger(value.totalFiles)
         && isNonNegativeInteger(value.omittedFiles)
+        && Array.isArray(value.generatedOutputs)
+        && value.generatedOutputs.every(isGeneratedOutput)
         && typeof value.truncated === "boolean"
         && (value.note === null || isString(value.note));
 }

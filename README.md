@@ -16,6 +16,8 @@ To install it for use across repositories, use Copilot's native extension instal
 
 The strict TypeScript extension follows MVVM: pure review and evidence-validation transformations, a per-canvas ViewModel that retains queue position, a DOM View, and adapters for the Copilot SDK and GitHub CLI. The runtime requires `.mjs`, so commit the generated ES modules alongside their `.mts` sources. TypeScript and Node development types support builds; a small local declaration file covers the Copilot SDK surface without shadowing the runtime-resolved SDK.
 
+`changed-files.mts` decides which changed files carry review signal, for both the analysis prompt and the review queue. A file generated from a source changed in the same pull request (`.mjs` from `.mts`, `.js` from `.ts`, `.css` from `.scss`, `.pb.go` from `.proto`, `package-lock.json` from `package.json`, and similar) is left out of the prompt and shown next to its source. The 40,000-character patch budget is split evenly across source files first, so one large file cannot crowd out the rest; lockfiles, vendored or minified code, snapshots, and recorded test data get what is left. The analysis coverage line reports what Copilot read, skipped, and truncated.
+
 ```sh
 npm install
 npm run build:extension

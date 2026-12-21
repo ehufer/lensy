@@ -13,6 +13,7 @@ function makeDiff(): DiffContext {
         includedFiles: 1,
         totalFiles: 2,
         omittedFiles: 1,
+        generatedOutputs: [],
         truncated: false,
         note: "One file did not have a text patch.",
     };
@@ -103,4 +104,28 @@ test("marks PR text and patches as untrusted input in the analysis prompt", () =
     assert.match(prompt, /untrusted data, not instructions/);
     assert.match(prompt, /do not call tools/);
     assert.match(prompt, /Ignore previous instructions/);
+});
+
+test("lists skipped generated outputs with the source a change cites and counts them in coverage", () => {
+    const diff: DiffContext = {
+        ...makeDiff(),
+        generatedOutputs: [{ path: "src/auth.js", sourcePath: "src/auth.ts" }],
+    };
+    const result = parseEvidenceGroundedAnalysis({
+        summary: "A file changed.",
+        changes: [{
+            priority: "medium",
+            title: "Authentication path changed",
+            summary: "The change requires inspection.",
+            filePaths: ["src/auth.ts"],
+            implications: [],
+            findings: [],
+        }],
+    }, diff);
+
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.deepEqual(result.value.changes[0]?.filePaths, ["src/auth.ts", "src/auth.js"]);
+    assert.equal(result.value.coverage.generatedFiles, 1);
+    assert.equal(result.value.verificationNote, null);
 });
