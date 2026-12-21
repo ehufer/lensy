@@ -99,6 +99,24 @@ function makeButton(label, action, disabled = false) {
     return button;
 }
 const activeDragCleanups = new WeakMap();
+function renderStagedCommentCard(comment, prUrl) {
+    const label = formatDiffSelectionLabel(comment.selection);
+    const card = element("article", "inline-comment-card");
+    card.setAttribute("aria-label", `Pending review comment for ${label} in ${comment.filePath}`);
+    card.dataset.filePath = comment.filePath;
+    card.dataset.stagedCommentId = comment.id;
+    const header = element("div", "inline-comment-card-header");
+    const meta = element("div", "inline-comment-range");
+    meta.append(element("span", "inline-comment-range-pill", label), element("span", "inline-comment-badge-pending", "Pending"));
+    const link = element("a", "inline-comment-github-link", "View on GitHub");
+    link.href = prUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    header.append(meta, link);
+    const body = element("div", "inline-comment-body", comment.body);
+    card.append(header, body);
+    return card;
+}
 function renderInlineCommentBox(filePath, selection, draft, lines, state, viewModel, onCloseReturnFocus) {
     const label = formatDiffSelectionLabel(selection);
     const box = element("div", "inline-comment-box");
@@ -108,15 +126,15 @@ function renderInlineCommentBox(filePath, selection, draft, lines, state, viewMo
     const header = element("div", "inline-comment-header");
     const rangeInfo = element("div", "inline-comment-range");
     rangeInfo.append(element("span", "inline-comment-range-pill", label), element("span", "muted", "Drag gutter or Shift+click to adjust range"));
-    const closeSelection = () => {
+    const cancelSelection = () => {
         onCloseReturnFocus(selection.end.diffLineIndex);
-        viewModel.clearCommentSelection(filePath);
+        viewModel.cancelComment(filePath);
     };
     const closeButton = element("button", "inline-comment-close", "×");
     closeButton.type = "button";
     closeButton.setAttribute("aria-label", "Close inline comment");
-    closeButton.title = "Close (draft is retained)";
-    closeButton.addEventListener("click", closeSelection);
+    closeButton.title = "Cancel comment";
+    closeButton.addEventListener("click", cancelSelection);
     header.append(rangeInfo, closeButton);
     const statusId = `inline-comment-status-${selection.end.diffLineIndex}`;
     const textarea = element("textarea", "inline-comment-input");
@@ -132,7 +150,7 @@ function renderInlineCommentBox(filePath, selection, draft, lines, state, viewMo
     textarea.addEventListener("keydown", (event) => {
         if (event.key === "Escape") {
             event.preventDefault();
-            closeSelection();
+            cancelSelection();
         }
     });
     const footer = element("div", "inline-comment-footer");
@@ -140,21 +158,12 @@ function renderInlineCommentBox(filePath, selection, draft, lines, state, viewMo
     const stageable = isStageableSelection(selection, lines);
     const statusClass = commentStatus?.kind === "error"
         ? "inline-comment-status inline-comment-status-error"
-        : commentStatus?.kind === "staged"
-            ? "inline-comment-status inline-comment-status-staged"
-            : "inline-comment-status";
+        : "inline-comment-status";
     const status = element("span", statusClass, commentStatus?.message
         ?? (stageable ? "Staged comments can be reviewed and submitted on GitHub." : "Select a same-side range to stage on GitHub."));
     status.id = statusId;
-    if (commentStatus?.kind === "staged") {
-        const link = element("a", "", " Open PR on GitHub");
-        link.href = state.review.url;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        status.append(link);
-    }
     const actions = element("div", "inline-comment-actions");
-    const cancelButton = makeButton("Cancel", closeSelection);
+    const cancelButton = makeButton("Cancel", cancelSelection);
     const sendToCopilot = element("button", "", "Send to Copilot");
     sendToCopilot.type = "button";
     sendToCopilot.disabled = true;
@@ -162,7 +171,7 @@ function renderInlineCommentBox(filePath, selection, draft, lines, state, viewMo
     sendToCopilot.title = "Send to Copilot is not connected yet";
     const sendToPr = element("button", "", "Send to PR");
     sendToPr.type = "button";
-    sendToPr.disabled = !stageable || state.refreshing || state.commentStatus?.kind === "staging" || commentStatus?.kind === "staged";
+    sendToPr.disabled = !stageable || state.refreshing || state.commentStatus?.kind === "staging";
     sendToPr.title = stageable ? "Stage in your GitHub pending review" : "Select a same-side range within one hunk";
     sendToPr.addEventListener("click", () => { void viewModel.stageComment(filePath); });
     actions.append(cancelButton, sendToCopilot, sendToPr);
@@ -364,6 +373,11 @@ function renderPatchContext(filePath, state, viewModel, onCloseReturnFocus) {
             }
             row.append(gutter, oldNumber, newNumber, code);
             container.append(row);
+            for (const staged of state.stagedComments) {
+                if (staged.filePath === filePath && staged.selection.end.diffLineIndex === i) {
+                    container.append(renderStagedCommentCard(staged, state.review.url));
+                }
+            }
             if (selection && selection.end.diffLineIndex === i) {
                 container.append(renderInlineCommentBox(filePath, selection, draft, lines, state, viewModel, onCloseReturnFocus));
             }
@@ -548,6 +562,7 @@ function isOnlyDraftChange(previous, next) {
         && previous.loadingDiffPaths === next.loadingDiffPaths
         && previous.diffErrors === next.diffErrors
         && previous.commentSelections === next.commentSelections
+        && previous.stagedComments === next.stagedComments
         && previous.commentStatus === next.commentStatus
         && previous.commentDrafts !== next.commentDrafts;
 }

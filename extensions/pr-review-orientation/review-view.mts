@@ -4,6 +4,7 @@ import {
     type ReviewSnippet,
     type ReviewViewModel,
     type ReviewViewState,
+    type StagedComment,
 } from "./review-view-model.mjs";
 import {
     clampDiffLineSelectionToHunk,
@@ -148,6 +149,30 @@ function makeButton(label: string, action: () => void, disabled = false): HTMLBu
 
 const activeDragCleanups = new WeakMap<HTMLElement, () => void>();
 
+function renderStagedCommentCard(comment: StagedComment, prUrl: string): HTMLElement {
+    const label = formatDiffSelectionLabel(comment.selection);
+    const card = element("article", "inline-comment-card");
+    card.setAttribute("aria-label", `Pending review comment for ${label} in ${comment.filePath}`);
+    card.dataset.filePath = comment.filePath;
+    card.dataset.stagedCommentId = comment.id;
+
+    const header = element("div", "inline-comment-card-header");
+    const meta = element("div", "inline-comment-range");
+    meta.append(
+        element("span", "inline-comment-range-pill", label),
+        element("span", "inline-comment-badge-pending", "Pending"),
+    );
+    const link = element("a", "inline-comment-github-link", "View on GitHub");
+    link.href = prUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    header.append(meta, link);
+
+    const body = element("div", "inline-comment-body", comment.body);
+    card.append(header, body);
+    return card;
+}
+
 function renderInlineCommentBox(
     filePath: string,
     selection: DiffLineSelection,
@@ -170,16 +195,16 @@ function renderInlineCommentBox(
         element("span", "muted", "Drag gutter or Shift+click to adjust range"),
     );
 
-    const closeSelection = (): void => {
+    const cancelSelection = (): void => {
         onCloseReturnFocus(selection.end.diffLineIndex);
-        viewModel.clearCommentSelection(filePath);
+        viewModel.cancelComment(filePath);
     };
 
     const closeButton = element("button", "inline-comment-close", "×");
     closeButton.type = "button";
     closeButton.setAttribute("aria-label", "Close inline comment");
-    closeButton.title = "Close (draft is retained)";
-    closeButton.addEventListener("click", closeSelection);
+    closeButton.title = "Cancel comment";
+    closeButton.addEventListener("click", cancelSelection);
     header.append(rangeInfo, closeButton);
 
     const statusId = `inline-comment-status-${selection.end.diffLineIndex}`;
@@ -196,7 +221,7 @@ function renderInlineCommentBox(
     textarea.addEventListener("keydown", (event) => {
         if (event.key === "Escape") {
             event.preventDefault();
-            closeSelection();
+            cancelSelection();
         }
     });
 
@@ -205,22 +230,13 @@ function renderInlineCommentBox(
     const stageable = isStageableSelection(selection, lines);
     const statusClass = commentStatus?.kind === "error"
         ? "inline-comment-status inline-comment-status-error"
-        : commentStatus?.kind === "staged"
-            ? "inline-comment-status inline-comment-status-staged"
-            : "inline-comment-status";
+        : "inline-comment-status";
     const status = element("span", statusClass, commentStatus?.message
         ?? (stageable ? "Staged comments can be reviewed and submitted on GitHub." : "Select a same-side range to stage on GitHub."));
     status.id = statusId;
-    if (commentStatus?.kind === "staged") {
-        const link = element("a", "", " Open PR on GitHub");
-        link.href = state.review.url;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        status.append(link);
-    }
 
     const actions = element("div", "inline-comment-actions");
-    const cancelButton = makeButton("Cancel", closeSelection);
+    const cancelButton = makeButton("Cancel", cancelSelection);
 
     const sendToCopilot = element("button", "", "Send to Copilot");
     sendToCopilot.type = "button";
@@ -230,7 +246,7 @@ function renderInlineCommentBox(
 
     const sendToPr = element("button", "", "Send to PR");
     sendToPr.type = "button";
-    sendToPr.disabled = !stageable || state.refreshing || state.commentStatus?.kind === "staging" || commentStatus?.kind === "staged";
+    sendToPr.disabled = !stageable || state.refreshing || state.commentStatus?.kind === "staging";
     sendToPr.title = stageable ? "Stage in your GitHub pending review" : "Select a same-side range within one hunk";
     sendToPr.addEventListener("click", () => { void viewModel.stageComment(filePath); });
 
@@ -438,6 +454,12 @@ function renderPatchContext(
             }
             row.append(gutter, oldNumber, newNumber, code);
             container.append(row);
+
+            for (const staged of state.stagedComments) {
+                if (staged.filePath === filePath && staged.selection.end.diffLineIndex === i) {
+                    container.append(renderStagedCommentCard(staged, state.review.url));
+                }
+            }
 
             if (selection && selection.end.diffLineIndex === i) {
                 container.append(renderInlineCommentBox(filePath, selection, draft, lines, state, viewModel, onCloseReturnFocus));
@@ -710,6 +732,7 @@ function isOnlyDraftChange(previous: ReviewViewState | null, next: ReviewViewSta
         && previous.loadingDiffPaths === next.loadingDiffPaths
         && previous.diffErrors === next.diffErrors
         && previous.commentSelections === next.commentSelections
+        && previous.stagedComments === next.stagedComments
         && previous.commentStatus === next.commentStatus
         && previous.commentDrafts !== next.commentDrafts;
 }

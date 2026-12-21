@@ -6,12 +6,15 @@
     "build:extension": "npm run build:highlighter && tsc --project tsconfig.json",
     "typecheck": "tsc --project tsconfig.json --noEmit",
     "test": "npm run build:extension && node --test \"extensions/pr-review-orientation/test/*.test.mjs\"",
+    "test:e2e": "npm run build:extension && playwright test",
     "preview": "npm run build:extension && node extensions/pr-review-orientation/test/preview-server.mjs",
     "fixture": "npm run build:extension && node extensions/pr-review-orientation/test/fixture-tool.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.0.0",
     "esbuild": "^0.28.2",
+    "happy-dom": "^21.0.4",
     "highlight.js": "^11.13.0",
     "typescript": "^5.9.3"
   }

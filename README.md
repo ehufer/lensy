@@ -21,6 +21,7 @@ npm install
 npm run build:extension
 npm run typecheck
 npm test
+npm run test:e2e
 ```
 
 ### Previewing the UI without a pull request

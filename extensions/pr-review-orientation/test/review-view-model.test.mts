@@ -372,7 +372,7 @@ test("stages inline comments, retains drafts, and clears status when edited", as
     if (state.kind !== "ready") return;
     assert.equal(state.commentStatus?.kind, "error");
 
-    // Stages a same-side RIGHT range and retains draft text until cleared.
+    // Stages a same-side RIGHT range into stagedComments and clears the active composer + draft.
     viewModel.selectCommentLine("src/routes.ts", lines, 3);
     viewModel.extendCommentSelection("src/routes.ts", lines, 4);
     viewModel.setCommentDraft("src/routes.ts", "Check both lines");
@@ -381,15 +381,31 @@ test("stages inline comments, retains drafts, and clears status when edited", as
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
-    assert.equal(state.commentStatus?.kind, "staged");
-    assert.equal(state.commentDrafts["src/routes.ts"], "Check both lines");
+    assert.equal(state.commentStatus, null);
+    assert.equal(state.commentSelections["src/routes.ts"], undefined);
+    assert.equal(state.commentDrafts["src/routes.ts"], undefined);
+    assert.equal(state.stagedComments.length, 1);
+    assert.equal(state.stagedComments[0]?.body, "Check both lines");
 
-    // Editing or clearing the draft resets the staged status.
-    viewModel.setCommentDraft("src/routes.ts", "");
+    // Staging a second comment keeps both staged comments visible.
+    viewModel.selectCommentLine("src/routes.ts", lines, 2);
+    viewModel.setCommentDraft("src/routes.ts", "Why remove old?");
+    await viewModel.stageComment("src/routes.ts");
     state = viewModel.getState();
     assert.equal(state.kind, "ready");
     if (state.kind !== "ready") return;
-    assert.equal(state.commentStatus, null);
+    assert.equal(state.stagedComments.length, 2);
+    assert.equal(state.stagedComments[0]?.body, "Check both lines");
+    assert.equal(state.stagedComments[1]?.body, "Why remove old?");
+
+    // Cancelling discards the draft and selection so the next box opens clean.
+    viewModel.selectCommentLine("src/routes.ts", lines, 1);
+    viewModel.setCommentDraft("src/routes.ts", "Abandon this");
+    viewModel.cancelComment("src/routes.ts");
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.commentSelections["src/routes.ts"], undefined);
     assert.equal(state.commentDrafts["src/routes.ts"], undefined);
 });
 
