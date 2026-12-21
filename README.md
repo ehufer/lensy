@@ -4,7 +4,7 @@ A GitHub Copilot app canvas for an interactive, evidence-grounded pull request r
 
 ## Interactive PR Review
 
-The source extension in `extensions/pr-review-orientation/` puts an impact-ordered review queue first. Copilot analyzes fetched patches on demand, explains each change's implications, and shows a finding only when its cited changed-line excerpt exactly matches the patch. Reviewers can move to the next or previous change, jump within the ordered queue, and expand supporting file patches inline.
+The source extension in `extensions/pr-review-orientation/` puts an impact-ordered review queue first. Copilot analyzes fetched patches on demand, explains each change's implications, and shows a finding only when its cited changed-line excerpt exactly matches the patch. Reviewers can move to the next or previous change, jump within the ordered queue, expand supporting file patches inline, and stage single- or multi-line inline comments into their pending GitHub PR review (previewed and submitted on GitHub).
 
 Path- and size-based prompts remain available under **Review prompts (heuristic only)** and are never presented as code findings. Patch retrieval is bounded and the canvas reports when files were omitted or output was truncated.
 
@@ -21,6 +21,7 @@ npm install
 npm run build:extension
 npm run typecheck
 npm test
+npm run test:e2e
 ```
 
 ### Previewing the UI without a pull request

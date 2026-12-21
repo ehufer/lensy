@@ -505,6 +505,16 @@ export function isDiffLineSelected(
     return diffLineIndex >= selection.start.diffLineIndex && diffLineIndex <= selection.end.diffLineIndex;
 }
 
+export function isStageableSelection(selection: DiffLineSelection, lines: readonly UnifiedDiffLine[]): boolean {
+    const { start, end } = selection;
+    if (start.side !== end.side || start.hunkIndex !== end.hunkIndex || start.line > end.line) return false;
+    for (let index = start.diffLineIndex; index <= end.diffLineIndex; index += 1) {
+        const target = diffLineTargetAt(lines, index);
+        if (target && (target.hunkIndex !== start.hunkIndex || target.side !== start.side)) return false;
+    }
+    return true;
+}
+
 export function formatDiffSelectionLabel(selection: DiffLineSelection): string {
     const { start, end } = selection;
     if (start.diffLineIndex === end.diffLineIndex) {

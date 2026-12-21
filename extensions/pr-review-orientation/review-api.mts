@@ -83,10 +83,37 @@ export function createReviewApi(fetchPort: FetchPort = (input, init) => fetch(in
         }
     }
 
+    async function stageComment(
+        filePath: string,
+        body: string,
+        startIndex: number,
+        endIndex: number,
+        patchId?: string,
+    ): Promise<Result<void>> {
+        try {
+            const token = typeof document === "undefined"
+                ? "" : document.querySelector<HTMLMetaElement>('meta[name="review-token"]')?.content ?? "";
+            const response = await fetchPort("/api/stage-comment", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Review-Token": token },
+                body: JSON.stringify({ filePath, body, startIndex, endIndex, ...(patchId ? { patchId } : {}) }),
+            });
+            const payload: unknown = await response.json();
+            if (!response.ok || !isRecord(payload) || payload.staged !== true) {
+                return { ok: false, error: isRecord(payload) && typeof payload.error === "string"
+                    ? payload.error : "GitHub did not confirm staging. Check GitHub before retrying." };
+            }
+            return { ok: true, value: undefined };
+        } catch {
+            return { ok: false, error: "The result is unknown. Check the pending review on GitHub before retrying." };
+        }
+    }
+
     return {
         load: () => requestReview("/api/review", "GET"),
         refresh: () => requestReview("/api/refresh", "POST"),
         analyze,
         loadDiff,
+        stageComment,
     };
 }

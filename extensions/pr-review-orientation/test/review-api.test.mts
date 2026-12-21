@@ -65,3 +65,33 @@ test("surfaces API errors instead of treating them as empty findings", async () 
     if (result.ok) return;
     assert.equal(result.error, "GitHub did not provide text patches.");
 });
+
+test("stages inline comments via POST /api/stage-comment and surfaces failures", async () => {
+    const calls: { url: string; init: RequestInit | undefined }[] = [];
+    const api = createReviewApi(async (input, init) => {
+        calls.push({ url: input, init });
+        return new Response(JSON.stringify({ staged: true }), { status: 200 });
+    });
+
+    const okResult = await api.stageComment?.("src/app.ts", "Check this", 3, 4, "patch-abc");
+    assert.deepEqual(okResult, { ok: true, value: undefined });
+    assert.equal(calls[0]?.url, "/api/stage-comment");
+    assert.equal(calls[0]?.init?.method, "POST");
+    assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)), {
+        filePath: "src/app.ts",
+        body: "Check this",
+        startIndex: 3,
+        endIndex: 4,
+        patchId: "patch-abc",
+    });
+
+    const failingApi = createReviewApi(async () => {
+        throw new Error("connection reset");
+    });
+    const failed = await failingApi.stageComment?.("src/app.ts", "Check this", 3, 4);
+    assert.equal(failed?.ok, false);
+    if (failed && !failed.ok) {
+        assert.match(failed.error, /Check the pending review on GitHub/i);
+    }
+});
+

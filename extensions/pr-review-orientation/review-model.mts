@@ -124,6 +124,7 @@ export function buildReviewBrief(input: unknown): Result<ReviewBrief> {
         author: isString(author) && author.length > 0 ? author : "Unknown author",
         baseRefName: isString(input.baseRefName) ? input.baseRefName : "unknown",
         headRefName: isString(input.headRefName) ? input.headRefName : "unknown",
+        ...(isString(input.headRefOid) ? { headRefOid: input.headRefOid } : {}),
         description: isString(input.body) ? input.body.trim() : "",
         additions,
         deletions,

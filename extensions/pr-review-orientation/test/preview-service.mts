@@ -2,7 +2,7 @@ import { buildDiffContext } from "../github-repository.mjs";
 import { parseEvidenceGroundedAnalysis } from "../review-analysis.mjs";
 import type { ReviewFixture } from "./review-fixtures.mjs";
 
-export const previewStates = ["ready", "analyzing", "analysis-error", "diff-error", "load-error"] as const;
+export const previewStates = ["ready", "analyzing", "analysis-error", "diff-error", "load-error", "stage-error"] as const;
 export type PreviewState = typeof previewStates[number];
 
 export interface PreviewResponse {
@@ -35,7 +35,9 @@ export function createPreviewService(fixture: ReviewFixture, state: PreviewState
                 return { status: 404, body: { error: "Preview: the patch could not be loaded." } };
             }
             const diff = buildDiffContext(review, filePath, files);
-            return diff.ok ? { status: 200, body: { diff: diff.value } } : { status: 404, body: { error: diff.error } };
+            return diff.ok
+                ? { status: 200, body: { diff: { ...diff.value, patchId: `preview-${filePath}` } } }
+                : { status: 404, body: { error: diff.error } };
         }
 
         if (route === "POST /api/analyze") {
@@ -55,6 +57,12 @@ export function createPreviewService(fixture: ReviewFixture, state: PreviewState
             return analysis.ok
                 ? { status: 200, body: { analysis: analysis.value } }
                 : { status: 503, body: { error: analysis.error } };
+        }
+
+        if (route === "POST /api/stage-comment") {
+            return state === "stage-error"
+                ? { status: 503, body: { error: "Preview: staging failed. Check GitHub before retrying." } }
+                : { status: 200, body: { staged: true } };
         }
 
         return undefined;

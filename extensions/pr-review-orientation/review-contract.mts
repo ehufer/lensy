@@ -74,6 +74,7 @@ export interface ReviewBrief {
     readonly author: string;
     readonly baseRefName: string;
     readonly headRefName: string;
+    readonly headRefOid?: string;
     readonly description: string;
     readonly additions: number;
     readonly deletions: number;
@@ -98,6 +99,7 @@ export interface DiffContext {
     readonly omittedFiles: number;
     readonly truncated: boolean;
     readonly note: string | null;
+    readonly patchId?: string;
 }
 
 const success = <T,>(value: T): Result<T> => ({ ok: true, value });
@@ -234,7 +236,8 @@ export function isDiffContext(value: unknown): value is DiffContext {
         && isNonNegativeInteger(value.totalFiles)
         && isNonNegativeInteger(value.omittedFiles)
         && typeof value.truncated === "boolean"
-        && (value.note === null || isString(value.note));
+        && (value.note === null || isString(value.note))
+        && (value.patchId === undefined || (isString(value.patchId) && value.patchId.length > 0));
 }
 
 export function isReviewBrief(value: unknown): value is ReviewBrief {
@@ -246,6 +249,7 @@ export function isReviewBrief(value: unknown): value is ReviewBrief {
         && isString(value.author)
         && isString(value.baseRefName)
         && isString(value.headRefName)
+        && (value.headRefOid === undefined || isString(value.headRefOid))
         && isString(value.description)
         && isNonNegativeInteger(value.additions)
         && isNonNegativeInteger(value.deletions)

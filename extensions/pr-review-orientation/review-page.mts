@@ -139,11 +139,18 @@ const html = `<!doctype html>
       .inline-comment-input:focus-visible { outline: 2px solid var(--review-focus); outline-offset: 1px; border-color: var(--review-blue); }
       .inline-comment-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
       .inline-comment-status { flex: 1 1 220px; font-size: 12px; color: var(--review-fg-muted); }
+      .inline-comment-status-error { color: var(--review-red); }
+      .inline-comment-status-staged { color: var(--review-green); }
       .inline-comment-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .inline-comment-actions button { padding: 5px 10px; font-size: 12px; }
       .inline-comment-actions button:disabled { opacity: .55; cursor: not-allowed; }
       .inline-comment-close { padding: 2px 7px; font-size: 14px; line-height: 1.2; border-color: transparent; background: transparent; color: var(--review-fg-muted); }
       .inline-comment-close:hover { background: var(--review-bg-muted); color: var(--review-fg); }
+      .inline-comment-card { margin: 8px 12px; border: 1px solid var(--review-border); border-radius: 8px; background: var(--review-bg-subtle); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif); font-size: 13px; overflow: hidden; }
+      .inline-comment-card-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: var(--review-bg-muted); border-bottom: 1px solid var(--review-border); flex-wrap: wrap; }
+      .inline-comment-badge-pending { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: var(--font-weight-semibold, 600); background: var(--review-amber-muted, rgba(191, 135, 0, .16)); color: var(--review-fg); border: 1px solid rgba(191, 135, 0, .35); }
+      .inline-comment-github-link { font-size: 12px; }
+      .inline-comment-body { padding: 10px 12px; white-space: pre-wrap; word-break: break-word; color: var(--review-fg); line-height: 1.5; }
       .syntax-comment { color: #6e7781; }
       .syntax-string { color: #0a3069; }
       .syntax-number { color: #0550ae; }
@@ -182,6 +189,7 @@ export async function serveReviewPage(
     method: string | undefined,
     pathname: string,
     response: ServerResponse,
+    mutationToken = "",
 ): Promise<boolean> {
     if (method !== "GET") return false;
 
@@ -193,7 +201,7 @@ export async function serveReviewPage(
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
         });
-        response.end(html);
+        response.end(html.replace("</head>", `<meta name="review-token" content="${mutationToken}"></head>`));
         return true;
     }
 
