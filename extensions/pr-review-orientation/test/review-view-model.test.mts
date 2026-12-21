@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildReviewBrief } from "../review-model.mjs";
 import type { DiffContext, Result, ReviewAnalysis, ReviewBrief } from "../review-contract.mjs";
+import { parseUnifiedDiff } from "../review-diff.mjs";
 import {
     createReviewViewModel,
     reduceReviewViewState,
@@ -261,4 +262,62 @@ test("loads one file patch at a time and navigates snippets automatically", asyn
     if (state.kind !== "ready") return;
     assert.equal(state.currentChangeId, "high-change");
     assert.equal(state.currentSnippetIndex, 1);
+});
+
+test("retains inline comment selection and draft across range adjustments and snippet navigation, and clears on refresh", async () => {
+    const review = makeReview("Inline comment draft retention");
+    const analysis = makeAnalysis();
+    const lines = parseUnifiedDiff([
+        "@@ -10,2 +10,3 @@",
+        " const a = 1;",
+        "- return a;",
+        "+ const b = a + 1;",
+        "+ return b;",
+    ].join("\n"));
+
+    const api: ReviewApi = {
+        load: async () => ({ ok: true, value: review }),
+        refresh: async () => ({ ok: true, value: review }),
+        analyze: async () => ({ ok: true, value: analysis }),
+        loadDiff: async () => ({ ok: false, error: "Not used in this test." }),
+    };
+    const viewModel = createReviewViewModel(api);
+    await viewModel.load();
+
+    viewModel.selectCommentLine("src/routes.ts", lines, 3);
+    viewModel.setCommentDraft("src/routes.ts", "Check authorization before computing b.");
+    viewModel.extendCommentSelection("src/routes.ts", lines, 4);
+
+    let state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.commentSelections["src/routes.ts"]?.start.line, 11);
+    assert.equal(state.commentSelections["src/routes.ts"]?.end.line, 12);
+    assert.equal(state.commentDrafts["src/routes.ts"], "Check authorization before computing b.");
+
+    // Closing the selection retains the non-empty draft for that file, and navigating away/back keeps state.
+    viewModel.clearCommentSelection("src/routes.ts");
+    viewModel.nextReviewStep();
+    viewModel.previousReviewStep();
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.commentSelections["src/routes.ts"], undefined);
+    assert.equal(state.commentDrafts["src/routes.ts"], "Check authorization before computing b.");
+
+    // Clearing the draft removes it; refreshing resets all selections and drafts.
+    viewModel.selectCommentLine("src/routes.ts", lines, 2);
+    viewModel.setCommentDraft("src/routes.ts", "");
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.equal(state.commentDrafts["src/routes.ts"], undefined);
+
+    viewModel.setCommentDraft("src/routes.ts", "Will reset on refresh");
+    await viewModel.refresh();
+    state = viewModel.getState();
+    assert.equal(state.kind, "ready");
+    if (state.kind !== "ready") return;
+    assert.deepEqual(state.commentSelections, {});
+    assert.deepEqual(state.commentDrafts, {});
 });

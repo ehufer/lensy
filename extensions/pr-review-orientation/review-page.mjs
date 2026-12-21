@@ -30,6 +30,8 @@ const html = `<!doctype html>
         --review-red: var(--true-color-red, #cf222e);
         --review-green-muted: var(--true-color-green-muted, #dafbe1);
         --review-red-muted: var(--true-color-red-muted, #ffebe9);
+        --review-blue-muted: var(--true-color-blue-muted, rgba(9, 105, 218, 0.14));
+        --review-focus: var(--color-focus-outline, var(--review-blue));
         --status-bar-color: var(--review-bg);
       }
       @media (prefers-color-scheme: dark) {
@@ -47,6 +49,7 @@ const html = `<!doctype html>
           --review-red: var(--true-color-red, #f85149);
           --review-green-muted: var(--true-color-green-muted, #0f2d1f);
           --review-red-muted: var(--true-color-red-muted, #3d1618);
+          --review-blue-muted: var(--true-color-blue-muted, rgba(88, 166, 255, 0.18));
         }
       }
       * { box-sizing: border-box; }
@@ -106,16 +109,38 @@ const html = `<!doctype html>
       .finding { padding: 12px; border: 1px solid var(--review-border); border-radius: 8px; }
       .finding-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 5px; }
       .finding-evidence { display: block; margin: 10px 0; padding: 10px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 6px; background: var(--review-bg-muted); font-family: var(--font-mono, monospace); font-size: 12px; }
-      .patch-context { max-height: 440px; overflow: auto; padding: 8px 0; border-radius: 6px; background: var(--review-bg-muted); font-family: var(--font-mono, monospace); font-size: 12px; line-height: 1.55; white-space: pre; }
-      .patch-line { display: grid; grid-template-columns: 4.5em 4.5em max-content; min-width: max-content; }
-      .patch-line-number { padding: 0 10px; color: var(--review-fg-muted); text-align: right; user-select: none; }
-      .patch-code { display: block; min-width: 100%; padding: 0 12px; }
+      .patch-context { max-height: 440px; overflow: auto; margin: 10px 0; padding: 8px 0; border: 1px solid var(--review-border); border-radius: 6px; background: var(--review-bg-muted); font-family: var(--font-mono, monospace); font-size: 12px; line-height: 20px; }
+      .patch-context-dragging { user-select: none; cursor: default; }
+      .patch-context-dragging .patch-select-button { opacity: 0 !important; }
+      .patch-line { display: grid; grid-template-columns: 28px 4em 4em minmax(max-content, 1fr); width: max-content; min-width: 100%; min-height: 20px; align-items: center; }
+      .patch-gutter { display: flex; align-items: center; justify-content: center; height: 20px; user-select: none; cursor: default; }
+      .patch-select-button { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--review-fg-muted); font: 700 13px/1 var(--font-sans, sans-serif); opacity: 0; cursor: default; }
+      .patch-line:hover .patch-select-button, .patch-select-button:focus-visible { opacity: 1; }
+      .patch-select-button:hover, .patch-select-button:focus-visible { background: var(--review-blue); color: var(--color-white, #fff); }
+      .patch-select-button:focus-visible { outline: 2px solid var(--review-focus); outline-offset: 1px; }
+      .patch-line-number { padding: 0 8px; line-height: 20px; color: var(--review-fg-muted); text-align: right; user-select: none; cursor: default; }
+      .patch-line-selectable .patch-line-number:hover { color: var(--review-fg); }
+      .patch-code { display: block; padding: 0 12px; line-height: 20px; white-space: pre; }
       .patch-line-added { background: var(--review-green-muted); }
       .patch-line-removed { background: var(--review-red-muted); }
       .patch-line-hunk { color: var(--review-fg-muted); background: var(--review-bg); }
+      .patch-line-selected { background: var(--review-blue-muted); box-shadow: inset 3px 0 0 var(--review-blue); }
       .patch-marker { display: inline-block; width: 1ch; font-weight: 700; }
       .patch-line-added .patch-marker { color: var(--review-green); }
       .patch-line-removed .patch-marker { color: var(--review-red); }
+      .inline-comment-box { position: sticky; left: 0; margin: 6px 10px 8px; padding: 12px; border: 1px solid var(--review-border); border-radius: 8px; background: var(--review-bg); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif); font-size: var(--text-body-medium, 14px); line-height: var(--leading-body-medium, 20px); white-space: normal; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); }
+      .inline-comment-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+      .inline-comment-range { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: var(--font-weight-semibold, 600); color: var(--review-fg); }
+      .inline-comment-range-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--review-blue-muted); color: var(--review-blue); font-family: var(--font-mono, monospace); font-size: 11px; }
+      .inline-comment-input { display: block; width: 100%; min-height: 76px; padding: 8px 10px; border: 1px solid var(--review-border); border-radius: 6px; background: var(--review-bg); color: var(--review-fg); font: inherit; resize: vertical; }
+      .inline-comment-input:focus-visible { outline: 2px solid var(--review-focus); outline-offset: 1px; border-color: var(--review-blue); }
+      .inline-comment-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+      .inline-comment-status { flex: 1 1 220px; font-size: 12px; color: var(--review-fg-muted); }
+      .inline-comment-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .inline-comment-actions button { padding: 5px 10px; font-size: 12px; }
+      .inline-comment-actions button:disabled { opacity: .55; cursor: not-allowed; }
+      .inline-comment-close { padding: 2px 7px; font-size: 14px; line-height: 1.2; border-color: transparent; background: transparent; color: var(--review-fg-muted); }
+      .inline-comment-close:hover { background: var(--review-bg-muted); color: var(--review-fg); }
       .syntax-comment { color: #6e7781; }
       .syntax-string { color: #0a3069; }
       .syntax-number { color: #0550ae; }

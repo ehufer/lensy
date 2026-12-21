@@ -1,4 +1,10 @@
 import type { DiffContext, Result, ReviewAnalysis, ReviewBrief } from "./review-contract.mjs";
+import {
+    createDiffLineSelection,
+    extendDiffLineSelection,
+    type DiffLineSelection,
+    type UnifiedDiffLine,
+} from "./review-diff.mjs";
 
 export interface ReviewApi {
     load(): Promise<Result<ReviewBrief>>;
@@ -103,6 +109,8 @@ export type ReviewViewState =
         readonly diffContexts: Readonly<Record<string, DiffContext>>;
         readonly loadingDiffPaths: readonly string[];
         readonly diffErrors: Readonly<Record<string, string>>;
+        readonly commentSelections: Readonly<Record<string, DiffLineSelection>>;
+        readonly commentDrafts: Readonly<Record<string, string>>;
     };
 
 type ReviewViewEvent =
@@ -120,7 +128,9 @@ type ReviewViewEvent =
     | { readonly type: "diff-load-start"; readonly filePath: string }
     | { readonly type: "diff-load-success"; readonly filePath: string; readonly diff: DiffContext }
     | { readonly type: "diff-load-error"; readonly filePath: string; readonly message: string }
-    | { readonly type: "review-step-selected"; readonly index: number };
+    | { readonly type: "comment-selection-set"; readonly filePath: string; readonly selection: DiffLineSelection }
+    | { readonly type: "comment-selection-cleared"; readonly filePath: string }
+    | { readonly type: "comment-draft-updated"; readonly filePath: string; readonly text: string };
 
 export interface ReviewViewModel {
     getState(): ReviewViewState;
@@ -132,6 +142,11 @@ export interface ReviewViewModel {
     nextReviewStep(): void;
     selectChange(changeId: string): void;
     retrySnippet(): void;
+    setCommentSelection(filePath: string, selection: DiffLineSelection): void;
+    selectCommentLine(filePath: string, lines: readonly UnifiedDiffLine[], diffLineIndex: number): void;
+    extendCommentSelection(filePath: string, lines: readonly UnifiedDiffLine[], diffLineIndex: number): void;
+    clearCommentSelection(filePath: string): void;
+    setCommentDraft(filePath: string, text: string): void;
 }
 
 export function reduceReviewViewState(state: ReviewViewState, event: ReviewViewEvent): ReviewViewState {
@@ -152,6 +167,8 @@ export function reduceReviewViewState(state: ReviewViewState, event: ReviewViewE
                 diffContexts: {},
                 loadingDiffPaths: [],
                 diffErrors: {},
+                commentSelections: {},
+                commentDrafts: {},
             };
         case "load-error":
             return { kind: "error", message: event.message };
@@ -173,6 +190,8 @@ export function reduceReviewViewState(state: ReviewViewState, event: ReviewViewE
                 diffContexts: {},
                 loadingDiffPaths: [],
                 diffErrors: {},
+                commentSelections: {},
+                commentDrafts: {},
             };
         case "refresh-error":
             return state.kind === "ready"
@@ -243,6 +262,38 @@ export function reduceReviewViewState(state: ReviewViewState, event: ReviewViewE
                 loadingDiffPaths: ready.loadingDiffPaths.filter((path) => path !== event.filePath),
                 diffErrors: { ...ready.diffErrors, [event.filePath]: event.message },
             }));
+        case "comment-selection-set":
+            return analysisState(state, (ready) => ({
+                ...ready,
+                commentSelections: { ...ready.commentSelections, [event.filePath]: event.selection },
+            }));
+        case "comment-selection-cleared":
+            return analysisState(state, (ready) => {
+                if (!(event.filePath in ready.commentSelections)) return ready;
+                return {
+                    ...ready,
+                    commentSelections: Object.fromEntries(
+                        Object.entries(ready.commentSelections).filter(([path]) => path !== event.filePath),
+                    ),
+                };
+            });
+        case "comment-draft-updated":
+            return analysisState(state, (ready) => {
+                if (event.text.length === 0) {
+                    if (!(event.filePath in ready.commentDrafts)) return ready;
+                    return {
+                        ...ready,
+                        commentDrafts: Object.fromEntries(
+                            Object.entries(ready.commentDrafts).filter(([path]) => path !== event.filePath),
+                        ),
+                    };
+                }
+                if (ready.commentDrafts[event.filePath] === event.text) return ready;
+                return {
+                    ...ready,
+                    commentDrafts: { ...ready.commentDrafts, [event.filePath]: event.text },
+                };
+            });
     }
 }
 
@@ -379,6 +430,44 @@ export function createReviewViewModel(api: ReviewApi): ReviewViewModel {
         loadCurrentSnippet();
     };
 
+    const setCommentSelection = (filePath: string, selection: DiffLineSelection): void => {
+        if (state.kind !== "ready") return;
+        dispatch({ type: "comment-selection-set", filePath, selection });
+    };
+
+    const selectCommentLine = (
+        filePath: string,
+        lines: readonly UnifiedDiffLine[],
+        diffLineIndex: number,
+    ): void => {
+        if (state.kind !== "ready") return;
+        const selection = createDiffLineSelection(filePath, lines, diffLineIndex);
+        if (selection) dispatch({ type: "comment-selection-set", filePath, selection });
+    };
+
+    const extendCommentSelection = (
+        filePath: string,
+        lines: readonly UnifiedDiffLine[],
+        diffLineIndex: number,
+    ): void => {
+        if (state.kind !== "ready") return;
+        const existing = state.commentSelections[filePath];
+        const next = existing
+            ? extendDiffLineSelection(existing, lines, diffLineIndex)
+            : createDiffLineSelection(filePath, lines, diffLineIndex);
+        if (next) dispatch({ type: "comment-selection-set", filePath, selection: next });
+    };
+
+    const clearCommentSelection = (filePath: string): void => {
+        if (state.kind !== "ready") return;
+        dispatch({ type: "comment-selection-cleared", filePath });
+    };
+
+    const setCommentDraft = (filePath: string, text: string): void => {
+        if (state.kind !== "ready") return;
+        dispatch({ type: "comment-draft-updated", filePath, text });
+    };
+
     return {
         getState: () => state,
         subscribe,
@@ -389,5 +478,10 @@ export function createReviewViewModel(api: ReviewApi): ReviewViewModel {
         nextReviewStep: () => navigateReviewStep(1),
         selectChange,
         retrySnippet: loadCurrentSnippet,
+        setCommentSelection,
+        selectCommentLine,
+        extendCommentSelection,
+        clearCommentSelection,
+        setCommentDraft,
     };
 }

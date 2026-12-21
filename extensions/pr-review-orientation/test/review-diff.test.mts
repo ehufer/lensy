@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { highlightCode, highlightDiffLines, parseUnifiedDiff } from "../review-diff.mjs";
+import {
+    clampDiffLineSelectionToHunk,
+    createDiffLineSelection,
+    diffLineTargetAt,
+    extendDiffLineSelection,
+    formatDiffSelectionLabel,
+    highlightCode,
+    highlightDiffLines,
+    isDiffLineSelected,
+    parseUnifiedDiff,
+} from "../review-diff.mjs";
 
 test("parses unified patch line numbers while retaining hunk and source text", () => {
     const lines = parseUnifiedDiff([
@@ -143,4 +153,104 @@ test("preserves multi-line highlighting across no-newline-at-EOF markers within 
     assert.ok(highlighted[2]!.some(({ kind, text }) => kind === "comment" && text.includes("old comment */")));
     assert.deepEqual(highlighted[3], [{ kind: "plain", text: "\\ No newline at end of file" }]);
     assert.ok(highlighted[4]!.some(({ kind, text }) => kind === "comment" && text.includes("new comment */")));
+});
+
+test("maps commentable diff lines to exact side, line number, and hunk identity", () => {
+    const lines = parseUnifiedDiff([
+        "diff --git a/src/example.ts b/src/example.ts",
+        "@@ -7,2 +7,3 @@ function run() {",
+        " const before = 1;",
+        "- return before;",
+        "+ return before + 1;",
+        "+ // added",
+        "\\ No newline at end of file",
+        "@@ -20,1 +21,2 @@ function done() {",
+        " return true;",
+        "+ // end",
+    ].join("\n"));
+
+    assert.equal(diffLineTargetAt(lines, 0), null);
+    assert.equal(diffLineTargetAt(lines, 1), null);
+    assert.equal(diffLineTargetAt(lines, 6), null);
+    assert.equal(diffLineTargetAt(lines, 7), null);
+
+    assert.deepEqual(diffLineTargetAt(lines, 2), {
+        diffLineIndex: 2,
+        hunkIndex: 0,
+        kind: "context",
+        side: "RIGHT",
+        line: 7,
+        oldLineNumber: 7,
+        newLineNumber: 7,
+    });
+    assert.deepEqual(diffLineTargetAt(lines, 3), {
+        diffLineIndex: 3,
+        hunkIndex: 0,
+        kind: "removed",
+        side: "LEFT",
+        line: 8,
+        oldLineNumber: 8,
+        newLineNumber: null,
+    });
+    assert.deepEqual(diffLineTargetAt(lines, 5), {
+        diffLineIndex: 5,
+        hunkIndex: 0,
+        kind: "added",
+        side: "RIGHT",
+        line: 9,
+        oldLineNumber: null,
+        newLineNumber: 9,
+    });
+    assert.deepEqual(diffLineTargetAt(lines, 9), {
+        diffLineIndex: 9,
+        hunkIndex: 1,
+        kind: "added",
+        side: "RIGHT",
+        line: 22,
+        oldLineNumber: null,
+        newLineNumber: 22,
+    });
+});
+
+test("supports contiguous single-hunk range selection, reverse extension, and hunk clamping", () => {
+    const lines = parseUnifiedDiff([
+        "@@ -7,2 +7,3 @@",
+        " const before = 1;",
+        "- return before;",
+        "+ return before + 1;",
+        "+ // added",
+        "\\ No newline at end of file",
+        "@@ -20,1 +21,2 @@",
+        " return true;",
+        "+ // end",
+    ].join("\n"));
+
+    const initial = createDiffLineSelection("src/example.ts", lines, 2);
+    assert.ok(initial);
+    assert.equal(formatDiffSelectionLabel(initial), "Old line 8");
+
+    const forward = extendDiffLineSelection(initial, lines, 4);
+    assert.equal(forward.start.side, "LEFT");
+    assert.equal(forward.start.line, 8);
+    assert.equal(forward.end.side, "RIGHT");
+    assert.equal(forward.end.line, 9);
+    assert.equal(formatDiffSelectionLabel(forward), "Old line 8 – line 9");
+
+    const reversed = extendDiffLineSelection(forward, lines, 1);
+    assert.equal(reversed.start.diffLineIndex, 1);
+    assert.equal(reversed.end.diffLineIndex, 2);
+    assert.equal(reversed.anchor.diffLineIndex, 2);
+    assert.equal(isDiffLineSelected(reversed, 1, lines[1]!), true);
+    assert.equal(isDiffLineSelected(reversed, 4, lines[4]!), false);
+
+    const clampedAcrossHunk = clampDiffLineSelectionToHunk(initial, lines, 8);
+    assert.equal(clampedAcrossHunk.hunkIndex, 0);
+    assert.equal(clampedAcrossHunk.start.diffLineIndex, 2);
+    assert.equal(clampedAcrossHunk.end.diffLineIndex, 4);
+
+    const movedToSecondHunk = extendDiffLineSelection(initial, lines, 8);
+    assert.equal(movedToSecondHunk.hunkIndex, 1);
+    assert.equal(movedToSecondHunk.start.diffLineIndex, 8);
+    assert.equal(movedToSecondHunk.end.diffLineIndex, 8);
+    assert.equal(formatDiffSelectionLabel(movedToSecondHunk), "Line 22");
 });
