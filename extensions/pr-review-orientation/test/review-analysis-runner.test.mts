@@ -22,6 +22,8 @@ const diff: DiffContext = {
 const request = { prompt: "analyze", diff, responseJsonSchema: { type: "object" } };
 const validAnalysis = {
     summary: "Renames a value.",
+    reviewEffort: "low",
+    reviewEffortRationale: "The change is localized and easy to verify.",
     changes: [{
         priority: "low",
         title: "Rename",

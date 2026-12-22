@@ -5,6 +5,8 @@ import type { ReviewAnalysis } from "../review-contract.mjs";
 
 const analysis: ReviewAnalysis = {
     summary: "One consequential behavior change.",
+    reviewEffort: "moderate",
+    reviewEffortRationale: "Check the changed authorization path and its callers.",
     changes: [],
     coverage: {
         includedFiles: 1,

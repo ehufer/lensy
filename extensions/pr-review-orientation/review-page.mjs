@@ -74,8 +74,16 @@ const html = `<!doctype html>
       .pr-context { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
       .pr-title { min-width: 0; margin: 0; overflow: hidden; color: var(--review-fg); font-size: 18px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; text-overflow: ellipsis; white-space: nowrap; }
       .change-summary { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; padding: 3px 10px; border: 1px solid var(--review-border); border-radius: 999px; background: var(--review-bg); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-      .change-switcher { padding: 12px 24px 0; }
-      .change-select { width: 100%; max-width: 520px; padding: 6px 10px; font-size: 13px; color: var(--review-fg); }
+      .change-switcher { display: flex; align-items: center; gap: 10px; padding: 10px 24px; background: var(--review-bg-subtle); border-bottom: 1px solid var(--review-border); }
+      .change-switcher-label { font-size: 12px; font-weight: 600; color: var(--review-fg-muted); text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+      .change-select { flex: 1 1 auto; width: 100%; max-width: 520px; padding: 6px 10px; font-size: 13px; color: var(--review-fg); }
+      .review-assessment { margin: 10px 0 0; }
+      .review-assessment-summary { margin: 0; max-width: 76ch; color: var(--review-fg); font-size: 14px; line-height: 1.55; }
+      .review-effort-rationale { margin: 6px 0 0; max-width: 76ch; color: var(--review-fg-muted); font-size: 13px; line-height: 1.5; }
+      .review-effort { display: inline-flex; align-items: center; margin-right: 6px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; text-transform: uppercase; vertical-align: 1px; }
+      .review-effort-low { color: var(--review-green); background: var(--review-green-muted); }
+      .review-effort-moderate { color: var(--review-orange-text); background: var(--review-bg-attention); }
+      .review-effort-high { color: var(--review-red); background: var(--review-red-muted); }
       .change-view { display: block; }
       .change-sticky { position: sticky; top: 0; z-index: 10; background: var(--review-bg); border-bottom: 1px solid var(--review-border); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12); }
       @media (prefers-color-scheme: dark) {
@@ -85,11 +93,6 @@ const html = `<!doctype html>
       .change-kicker { display: flex; align-items: center; gap: 10px; margin-bottom: 5px; }
       .change-step-label { font-size: 12px; font-weight: 500; color: var(--review-fg-muted); font-variant-numeric: tabular-nums; }
       .change-title { margin: 0 0 4px; max-width: 72ch; font-size: 16px; font-weight: 600; line-height: 1.35; color: var(--review-fg); }
-      .general-implications-wrap { padding: 12px 24px 4px; }
-      .implications-panel { max-width: 76ch; padding: 10px 14px; border-left: 3px solid var(--review-blue); border-radius: 0 6px 6px 0; background: var(--review-bg-muted); }
-      .implications-heading { margin: 0 0 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--review-blue); }
-      .implications { display: grid; gap: 6px; margin: 0; padding-left: 18px; color: var(--review-fg); font-size: 13.5px; line-height: 1.5; }
-      .implications li::marker { color: var(--review-blue); }
       .diff-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 24px; border-top: 1px solid var(--review-border); background: var(--review-bg-muted); }
       .inline-notes-pill { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; background: var(--review-blue-muted); color: var(--review-blue); font-size: 11px; font-weight: 600; white-space: nowrap; }
       .inline-annotation-card { position: sticky; left: 16px; max-width: min(72ch, calc(100vw - 48px)); margin: 8px 16px; border: 1px solid var(--review-border); border-left: 3px solid var(--review-blue); border-radius: 8px; background: var(--review-bg-subtle); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif); font-size: 13px; line-height: 1.5; white-space: normal; overflow: hidden; }
@@ -103,8 +106,6 @@ const html = `<!doctype html>
       .inline-annotation-title { display: block; margin-bottom: 4px; color: var(--review-fg); font-size: 13px; font-weight: 600; }
       .inline-implication-body { margin: 0; color: var(--review-fg); font-size: 13px; line-height: 1.5; }
       .change-empty { padding: 16px 24px; }
-      .findings-section { padding: 18px 24px 28px; }
-      .findings-heading { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--review-fg-muted); text-transform: uppercase; letter-spacing: 0.05em; }
       a { color: var(--review-blue); text-decoration: none; }
       a:hover { text-decoration: underline; }
       button { padding: 7px 12px; border: 1px solid var(--review-border); border-radius: 7px; color: inherit; background: var(--review-bg); font: inherit; cursor: pointer; }
@@ -143,14 +144,10 @@ const html = `<!doctype html>
       .priority-medium { color: var(--review-orange-text); background: var(--review-bg-attention); }
       .priority-low { color: var(--review-fg-muted); background: var(--review-bg-muted); }
       .priority-info { color: var(--review-orange-text); background: var(--review-bg-attention); }
-      .findings { display: grid; gap: 10px; }
       .change-path { font-family: var(--font-mono, monospace); font-size: 12px; font-weight: 500; }
       .snippet-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
       .patch-panel { min-width: 0; }
       .patch-panel > .muted, .patch-panel > .empty, .patch-panel > .analysis-note, .patch-panel > .error { padding: 12px 20px; }
-      .finding { padding: 12px; border: 1px solid var(--review-border); border-radius: 8px; }
-      .finding-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 5px; }
-      .finding-evidence { display: block; margin: 10px 0; padding: 10px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 6px; background: var(--review-bg-muted); font-family: var(--font-mono, monospace); font-size: 12px; }
       .patch-context { overflow-x: auto; overflow-y: visible; margin: 0; padding: 4px 0; border-bottom: 1px solid var(--review-border); background: var(--review-bg); font-family: var(--font-mono, monospace); font-size: 12px; line-height: 20px; }
       .patch-context-dragging { user-select: none; cursor: default; }
       .patch-context-dragging .patch-select-button { opacity: 0 !important; }
@@ -219,7 +216,7 @@ const html = `<!doctype html>
       .analysis-note { margin-top: 10px; font-size: 12px; }
       details { margin-top: 12px; }
       details > summary { cursor: pointer; color: var(--review-fg-muted); }
-      @media (max-width: 560px) { .review-header, .change-switcher, .change-overview, .general-implications-wrap, .diff-bar, .findings-section { padding-left: 14px; padding-right: 14px; } .review-header-row { align-items: stretch; flex-direction: column; gap: 8px; } .change-select { max-width: none; } .diff-bar { align-items: flex-start; flex-direction: column; } .review-nav { width: 100%; justify-content: space-between; } }
+      @media (max-width: 560px) { .review-header, .change-switcher, .change-overview, .diff-bar { padding-left: 14px; padding-right: 14px; } .review-header-row { align-items: stretch; flex-direction: column; gap: 8px; } .change-switcher { flex-wrap: wrap; gap: 6px; } .change-select { max-width: none; } .diff-bar { align-items: flex-start; flex-direction: column; } .review-nav { width: 100%; justify-content: space-between; } }
     </style>
   </head>
   <body>

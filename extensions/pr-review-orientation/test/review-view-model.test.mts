@@ -25,6 +25,8 @@ function makeReview(title: string): ReviewBrief {
 function makeAnalysis(): ReviewAnalysis {
     return {
         summary: "The patch changes request authorization and persistence.",
+        reviewEffort: "high",
+        reviewEffortRationale: "Authorization and persisted state both change.",
         changes: [
             {
                 id: "high-change",

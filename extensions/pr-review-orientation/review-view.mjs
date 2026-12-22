@@ -384,13 +384,6 @@ function renderPatchContext(filePath, state, viewModel, onCloseReturnFocus, anno
         panel.append(element("p", "empty", diff?.note ?? "No text patch is available for this file."));
     return panel;
 }
-function renderFinding(finding, state) {
-    const card = element("article", "finding");
-    const heading = element("div", "finding-heading");
-    heading.append(element("span", `priority priority-${finding.severity}`, finding.severity), element("strong", undefined, finding.title));
-    card.append(heading, element("p", undefined, finding.explanation), fileLink(fileForPath(finding.filePath, state.review)), element("pre", "finding-evidence", finding.evidence));
-    return card;
-}
 function renderChangeFileHeader(snippet, state, navigation, inlineNoteCount) {
     const bar = element("div", "diff-bar");
     const heading = element("div", "snippet-heading");
@@ -404,27 +397,14 @@ function renderChangeFileHeader(snippet, state, navigation, inlineNoteCount) {
     bar.append(heading, navigation);
     return bar;
 }
-function renderImplications(implications) {
-    const panel = element("div", "implications-panel");
-    panel.append(element("div", "implications-heading", "Implications"));
-    const list = element("ul", "implications");
-    for (const implication of implications)
-        list.append(element("li", undefined, implication));
-    panel.append(list);
-    return panel;
-}
 function partitionChangeAnnotations(change, filePath, lines) {
     const implicationsByLine = new Map();
     const findingsByLine = new Map();
     const lineHighlights = new Map();
-    const generalImplications = [];
-    const remainingFindings = [];
     let inlineNoteCount = 0;
     for (const item of change.implications) {
-        if (typeof item === "string") {
-            generalImplications.push(item);
+        if (typeof item === "string")
             continue;
-        }
         if (item.filePath && item.evidence && filePath && lines && item.filePath === filePath) {
             const range = findEvidenceAnchorRange(lines, item.evidence);
             if (range !== null) {
@@ -436,10 +416,8 @@ function partitionChangeAnnotations(change, filePath, lines) {
                         lineHighlights.set(idx, "implication");
                 }
                 inlineNoteCount += 1;
-                continue;
             }
         }
-        generalImplications.push(item.text);
     }
     for (const finding of change.findings) {
         if (filePath && lines && finding.filePath === filePath) {
@@ -452,16 +430,12 @@ function partitionChangeAnnotations(change, filePath, lines) {
                     lineHighlights.set(idx, "finding");
                 }
                 inlineNoteCount += 1;
-                continue;
             }
         }
-        remainingFindings.push(finding);
     }
     return {
         annotations: { implicationsByLine, findingsByLine, lineHighlights },
         inlineNoteCount,
-        generalImplications,
-        remainingFindings,
     };
 }
 function renderChange(change, analysis, state, viewModel, onCloseReturnFocus, changeSwitcher) {
@@ -480,7 +454,7 @@ function renderChange(change, analysis, state, viewModel, onCloseReturnFocus, ch
         ? state.diffContexts[snippetPath]?.filePatches.find(({ path }) => path === snippetPath)?.patch
         : undefined;
     const parsedLines = snippetPatch ? parseUnifiedDiff(snippetPatch) : null;
-    const { annotations, inlineNoteCount, generalImplications, remainingFindings, } = partitionChangeAnnotations(change, snippetPath, parsedLines);
+    const { annotations, inlineNoteCount, } = partitionChangeAnnotations(change, snippetPath, parsedLines);
     node.append(changeSwitcher);
     const sticky = element("div", "change-sticky");
     const overview = element("div", "change-overview");
@@ -494,11 +468,6 @@ function renderChange(change, analysis, state, viewModel, onCloseReturnFocus, ch
     if (currentStep?.snippet) {
         sticky.append(renderChangeFileHeader(currentStep.snippet, state, navigation, inlineNoteCount));
         node.append(sticky);
-        if (generalImplications.length > 0) {
-            const generalWrap = element("div", "general-implications-wrap");
-            generalWrap.append(renderImplications(generalImplications));
-            node.append(generalWrap);
-        }
         node.append(renderPatchContext(currentStep.snippet.path, state, viewModel, onCloseReturnFocus, annotations, parsedLines ?? undefined));
     }
     else {
@@ -506,21 +475,7 @@ function renderChange(change, analysis, state, viewModel, onCloseReturnFocus, ch
         bar.append(element("span", "muted", "No code excerpt"), navigation);
         sticky.append(bar);
         node.append(sticky);
-        if (generalImplications.length > 0) {
-            const generalWrap = element("div", "general-implications-wrap");
-            generalWrap.append(renderImplications(generalImplications));
-            node.append(generalWrap);
-        }
         node.append(element("p", "empty change-empty", "No changed-file snippets were associated with this change."));
-    }
-    if (remainingFindings.length > 0) {
-        const findingsSection = element("div", "findings-section");
-        findingsSection.append(element("h3", "findings-heading", "Other findings in this change"));
-        const findings = element("div", "findings");
-        for (const finding of remainingFindings)
-            findings.append(renderFinding(finding, state));
-        findingsSection.append(findings);
-        node.append(findingsSection);
     }
     return node;
 }
@@ -532,6 +487,11 @@ function renderReviewQueue(state, viewModel, onCloseReturnFocus) {
         if (state.analysis.coverage.note) {
             node.append(element("p", "analysis-note", state.analysis.coverage.note));
         }
+        const assessment = element("div", "review-assessment");
+        const effortLine = element("p", "review-effort-rationale");
+        effortLine.append(element("span", `review-effort review-effort-${state.analysis.reviewEffort}`, `Review effort: ${state.analysis.reviewEffort}`), ` ${state.analysis.reviewEffortRationale}`);
+        assessment.append(element("p", "review-assessment-summary", state.analysis.summary), effortLine);
+        node.append(assessment);
         if (state.analysis.coverage.omittedFiles > 0 || state.analysis.coverage.truncated) {
             const coverage = `${state.analysis.coverage.includedFiles} of ${state.analysis.coverage.totalFiles} text patches included`;
             node.append(element("p", "analysis-note", `${coverage}${state.analysis.coverage.truncated ? " · patch output truncated" : ""}`));
@@ -548,7 +508,11 @@ function renderReviewQueue(state, viewModel, onCloseReturnFocus) {
             const index = selectedIndex < 0 ? 0 : selectedIndex;
             const current = changes[index >= 0 ? index : 0];
             const switcher = element("div", "change-switcher");
+            const selectId = "change-switcher-select";
+            const label = element("label", "change-switcher-label", "Changes");
+            label.htmlFor = selectId;
             const select = element("select", "change-select");
+            select.id = selectId;
             select.setAttribute("aria-label", "Jump to a prioritized change");
             for (const [changeIndex, change] of changes.entries()) {
                 const option = element("option", "", `${changeIndex + 1}/${changes.length} · ${change.priority.toUpperCase()} · ${change.title}`);
@@ -557,7 +521,7 @@ function renderReviewQueue(state, viewModel, onCloseReturnFocus) {
                 select.append(option);
             }
             select.addEventListener("change", () => viewModel.selectChange(select.value));
-            switcher.append(select);
+            switcher.append(label, select);
             if (current)
                 fragment.append(renderChange(current, state.analysis, state, viewModel, onCloseReturnFocus, switcher));
         }

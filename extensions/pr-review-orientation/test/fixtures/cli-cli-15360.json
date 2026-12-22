@@ -148,6 +148,8 @@
   ],
   "rawAnalysis": {
     "summary": "The pull request hardens OAuth token refresh so a rotated refresh token is less likely to be lost: termination signals are ignored once the exchange starts, the exchange request is capped at two minutes, and a refresh-lock timeout no longer triggers a second exchange while the access token is still valid. The patch shows no correctness defect; the main review risk is the new signal handling, which changes how gh responds to interrupts.",
+    "reviewEffort": "high",
+    "reviewEffortRationale": "Signal handling and token persistence interact across timeout and interruption paths; verify cancellation, failure, and storage behavior.",
     "changes": [
       {
         "priority": "high",
