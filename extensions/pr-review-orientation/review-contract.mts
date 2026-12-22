@@ -41,13 +41,21 @@ export interface ReviewFinding {
     readonly evidence: string;
 }
 
+export interface ReviewLineImplication {
+    readonly text: string;
+    readonly filePath?: string;
+    readonly evidence?: string;
+}
+
+export type ReviewImplication = string | ReviewLineImplication;
+
 export interface ReviewChange {
     readonly id: string;
     readonly priority: ReviewPriority;
     readonly title: string;
     readonly summary: string;
     readonly filePaths: readonly string[];
-    readonly implications: readonly string[];
+    readonly implications: readonly ReviewImplication[];
     readonly findings: readonly ReviewFinding[];
 }
 
@@ -194,6 +202,13 @@ function isReviewFinding(value: unknown): value is ReviewFinding {
         && isString(value.evidence);
 }
 
+function isReviewImplication(value: unknown): value is ReviewImplication {
+    if (isString(value)) return true;
+    if (!isRecord(value) || !isString(value.text)) return false;
+    return (value.filePath === undefined || isString(value.filePath))
+        && (value.evidence === undefined || isString(value.evidence));
+}
+
 function isReviewChange(value: unknown): value is ReviewChange {
     if (!isRecord(value)) return false;
     return isString(value.id)
@@ -201,7 +216,8 @@ function isReviewChange(value: unknown): value is ReviewChange {
         && isString(value.title)
         && isString(value.summary)
         && isStringArray(value.filePaths)
-        && isStringArray(value.implications)
+        && Array.isArray(value.implications)
+        && value.implications.every(isReviewImplication)
         && Array.isArray(value.findings)
         && value.findings.every(isReviewFinding);
 }

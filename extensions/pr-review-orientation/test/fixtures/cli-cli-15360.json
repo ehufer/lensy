@@ -158,10 +158,26 @@
           "internal/config/refreshable_test.go"
         ],
         "implications": [
-          "Ctrl+C, kill and a closed terminal no longer stop gh during the exchange or while the renewed credential is stored; only the exchange and storage timeouts bound that window.",
-          "Signals received in the window are dropped, not replayed, so a command the user tried to cancel carries on after the refresh.",
-          "The release is deferred before the telemetry recording defer, so signals stay ignored until the refresh attempt has been recorded as well.",
-          "Waiting for the refresh lock remains interruptible because the handler is installed only after the lock is held and storage is known to be writable."
+          {
+            "text": "Ctrl+C, kill and a closed terminal no longer stop gh during the exchange or while the renewed credential is stored; only the exchange and storage timeouts bound that window.",
+            "filePath": "internal/config/refreshable.go",
+            "evidence": "+\tnotifySignals(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)"
+          },
+          {
+            "text": "Signals received in the window are dropped, not replayed, so a command the user tried to cancel carries on after the refresh.",
+            "filePath": "internal/config/refreshable.go",
+            "evidence": "+\t\tcase <-ch:\n+\t\t\tif notice != nil {\n+\t\t\t\tfmt.Fprintln(notice, \"! Ignoring interrupts until a token refresh finishes, so the stored credential is not lost.\")\n+\t\t\t}"
+          },
+          {
+            "text": "The release is deferred before the telemetry recording defer, so signals stay ignored until the refresh attempt has been recorded as well.",
+            "filePath": "internal/config/refreshable.go",
+            "evidence": "+\treleaseSignals := func() {}\n+\tdefer func() { releaseSignals() }()"
+          },
+          {
+            "text": "Waiting for the refresh lock remains interruptible because the handler is installed only after the lock is held and storage is known to be writable.",
+            "filePath": "internal/config/refreshable.go",
+            "evidence": "+\t\treleaseSignals = ignoreTerminationSignals(c.errOut)"
+          }
         ],
         "findings": [
           {
@@ -182,9 +198,26 @@
           "internal/authflow/refresh_test.go"
         ],
         "implications": [
-          "A hung token endpoint now ends the refresh after at most two minutes instead of blocking indefinitely, which matters because the process can no longer be interrupted during the exchange.",
-          "The configured client is copied by value, so its transport is shared but the shorter timeout does not leak to other users of that client.",
-          "A timeout that fires after the server has already rotated the refresh token still leaves the stored credential stale; the cap bounds the wait but cannot close that window."
+          {
+            "text": "A hung token endpoint now ends the refresh after at most two minutes instead of blocking indefinitely, which matters because the process can no longer be interrupted during the exchange.",
+            "filePath": "internal/authflow/refresh.go",
+            "evidence": "+var refreshExchangeTimeout = 2 * time.Minute"
+          },
+          {
+            "text": "Previously, when no custom HTTP client was configured, RefreshOptions.HTTPClient stayed unset and relied on the OAuth library's default client with no timeout cap.",
+            "filePath": "internal/authflow/refresh.go",
+            "evidence": "-\tif r.httpClient != nil {\n-\t\topts.HTTPClient = r.httpClient"
+          },
+          {
+            "text": "The configured client is copied by value, so its transport is shared but the shorter timeout does not leak to other users of that client.",
+            "filePath": "internal/authflow/refresh.go",
+            "evidence": "+\tif r.httpClient != nil {\n+\t\tcopied := *r.httpClient\n+\t\tclient = &copied\n+\t}"
+          },
+          {
+            "text": "A timeout that fires after the server has already rotated the refresh token still leaves the stored credential stale; the cap bounds the wait but cannot close that window.",
+            "filePath": "internal/authflow/refresh.go",
+            "evidence": "+\t\tif netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {"
+          }
         ],
         "findings": []
       },
@@ -199,9 +232,21 @@
           "internal/config/refreshable_test.go"
         ],
         "implications": [
-          "A process that waited 60 seconds for the lock no longer races the lock holder with the same refresh token.",
-          "Tokens between two and ten minutes from expiry are used without a refresh in this path and without a warning, so a later request in a long-running command can still meet an expired token.",
-          "Credentials with no recorded expiry are still treated as expiring and are refreshed after a lock timeout."
+          {
+            "text": "A process that waited 60 seconds for the lock no longer races the lock holder with the same refresh token.",
+            "filePath": "internal/config/refreshable.go",
+            "evidence": "+\t\tif errors.Is(lockErr, flock.ErrTimeout) && !accessTokenExpiresWithin(current, timeNow(), lockTimeoutRefreshLeeway) {"
+          },
+          {
+            "text": "Tokens between two and ten minutes from expiry are used without a refresh in this path and without a warning, so a later request in a long-running command can still meet an expired token.",
+            "filePath": "internal/config/refreshable.go",
+            "evidence": "+const lockTimeoutRefreshLeeway = 2 * time.Minute"
+          },
+          {
+            "text": "Credentials with no recorded expiry are still treated as expiring and are refreshed after a lock timeout.",
+            "filePath": "internal/config/refreshable.go",
+            "evidence": "+func accessTokenExpiresWithin(credential gh.Credential, now time.Time, leeway time.Duration) bool {"
+          }
         ],
         "findings": []
       },
@@ -216,9 +261,21 @@
           "pkg/cmd/factory/default_test.go"
         ],
         "implications": [
-          "gh.AuthConfig is an interface, so every other implementation and mock must now provide SetErrOut.",
-          "The writer is set before the refresher inside the same once.Do, so a refresh cannot start with the writer still unset.",
-          "When the writer is never set, the interrupt notice is silently dropped while the signals are still ignored."
+          {
+            "text": "gh.AuthConfig is an interface, so every other implementation and mock must now provide SetErrOut.",
+            "filePath": "internal/config/config.go",
+            "evidence": "+func (c *AuthConfig) SetErrOut(w io.Writer) {"
+          },
+          {
+            "text": "The writer is set before the refresher inside the same once.Do, so a refresh cannot start with the writer still unset.",
+            "filePath": "pkg/cmd/factory/default.go",
+            "evidence": "+\t\t\tcfg.Authentication().SetErrOut(errOut)"
+          },
+          {
+            "text": "When the writer is never set, the interrupt notice is silently dropped while the signals are still ignored.",
+            "filePath": "internal/config/config.go",
+            "evidence": "+\terrOut io.Writer"
+          }
         ],
         "findings": []
       }

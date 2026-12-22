@@ -281,6 +281,90 @@ export function parseUnifiedDiff(patch: string): UnifiedDiffLine[] {
     return parsed;
 }
 
+function rawDiffLineText(line: UnifiedDiffLine): string {
+    return line.kind === "added" || line.kind === "removed" || line.kind === "context"
+        ? `${line.marker}${line.text}`
+        : line.text;
+}
+
+export interface EvidenceAnchorRange {
+    readonly startIndex: number;
+    readonly endIndex: number;
+    readonly label: string;
+}
+
+function formatAnchorLineLabel(
+    lines: readonly UnifiedDiffLine[],
+    startIndex: number,
+    endIndex: number,
+): string {
+    let firstOld: number | null = null;
+    let lastOld: number | null = null;
+    let firstNew: number | null = null;
+    let lastNew: number | null = null;
+    for (let i = startIndex; i <= endIndex; i += 1) {
+        const line = lines[i];
+        if (!line) continue;
+        if (line.newLineNumber !== null) {
+            if (firstNew === null) firstNew = line.newLineNumber;
+            lastNew = line.newLineNumber;
+        } else if (line.oldLineNumber !== null) {
+            if (firstOld === null) firstOld = line.oldLineNumber;
+            lastOld = line.oldLineNumber;
+        }
+    }
+    if (firstOld !== null && firstNew !== null) {
+        const oldPart = firstOld === lastOld ? `Old line ${firstOld}` : `Old lines ${firstOld}–${lastOld}`;
+        const newPart = firstNew === lastNew ? `line ${firstNew}` : `lines ${firstNew}–${lastNew}`;
+        return `${oldPart}, ${newPart}`;
+    }
+    if (firstNew !== null && lastNew !== null) {
+        return firstNew === lastNew ? `Line ${firstNew}` : `Lines ${firstNew}–${lastNew}`;
+    }
+    if (firstOld !== null && lastOld !== null) {
+        return firstOld === lastOld ? `Old line ${firstOld}` : `Old lines ${firstOld}–${lastOld}`;
+    }
+    return "";
+}
+
+/** Finds the line range where an exact contiguous patch excerpt appears in parsed lines. */
+export function findEvidenceAnchorRange(
+    lines: readonly UnifiedDiffLine[],
+    evidence: string,
+): EvidenceAnchorRange | null {
+    const rawEvidenceLines = evidence.split("\n");
+    if (evidence.endsWith("\n")) rawEvidenceLines.pop();
+    if (rawEvidenceLines.length === 0) return null;
+
+    const limit = lines.length - rawEvidenceLines.length;
+    for (let start = 0; start <= limit; start += 1) {
+        let matched = true;
+        for (let offset = 0; offset < rawEvidenceLines.length; offset += 1) {
+            if (rawDiffLineText(lines[start + offset]!) !== rawEvidenceLines[offset]) {
+                matched = false;
+                break;
+            }
+        }
+        if (matched) {
+            const endIndex = start + rawEvidenceLines.length - 1;
+            return {
+                startIndex: start,
+                endIndex,
+                label: formatAnchorLineLabel(lines, start, endIndex),
+            };
+        }
+    }
+    return null;
+}
+
+/** Finds the ending diffLineIndex where an exact contiguous patch excerpt appears in parsed lines. */
+export function findEvidenceAnchorLineIndex(
+    lines: readonly UnifiedDiffLine[],
+    evidence: string,
+): number | null {
+    return findEvidenceAnchorRange(lines, evidence)?.endIndex ?? null;
+}
+
 export function highlightCode(source: string, path: string): SyntaxToken[] {
     if (source.length === 0) return [];
     const language = languageForPath(path);
