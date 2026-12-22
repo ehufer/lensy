@@ -32,6 +32,7 @@ export interface ReviewPrompt {
 
 export type ReviewPriority = "high" | "medium" | "low";
 export type FindingSeverity = "high" | "medium" | "low" | "info";
+export type ReviewEffort = "low" | "moderate" | "high";
 
 export interface ReviewFinding {
     readonly severity: FindingSeverity;
@@ -69,6 +70,8 @@ export interface ReviewAnalysisCoverage {
 
 export interface ReviewAnalysis {
     readonly summary: string;
+    readonly reviewEffort: ReviewEffort;
+    readonly reviewEffortRationale: string;
     readonly changes: readonly ReviewChange[];
     readonly coverage: ReviewAnalysisCoverage;
     readonly verificationNote: string | null;

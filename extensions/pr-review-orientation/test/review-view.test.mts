@@ -39,6 +39,8 @@ const review: ReviewBrief = {
 
 const analysis: ReviewAnalysis = {
     summary: "One change.",
+    reviewEffort: "moderate",
+    reviewEffortRationale: "The behavior change affects a caller and deserves a focused check.",
     changes: [{
         id: "change-1",
         priority: "high",
@@ -137,6 +139,13 @@ test("DOM: keeps h2 PR title, h3 change title, dropdown outside top header, and 
         await flush();
 
         assert.equal(root.querySelector("h2.pr-title")?.textContent, review.title);
+        assert.equal(root.querySelector(".review-assessment-title"), null);
+        assert.equal(root.querySelector(".review-assessment-summary")?.textContent, analysis.summary);
+        assert.equal(root.querySelector(".review-effort.review-effort-moderate")?.textContent, `Review effort: ${analysis.reviewEffort}`);
+        assert.equal(
+            root.querySelector(".review-effort-rationale")?.textContent,
+            `Review effort: ${analysis.reviewEffort} ${analysis.reviewEffortRationale}`,
+        );
         assert.equal(root.querySelector(".stats"), null);
         assert.equal(root.querySelector(".secondary-context"), null);
         assert.equal(root.querySelector("h3.change-title")?.textContent, "Update constants");
@@ -146,6 +155,7 @@ test("DOM: keeps h2 PR title, h3 change title, dropdown outside top header, and 
         const changeSelect = root.querySelector('select[aria-label="Jump to a prioritized change"]');
         assert.ok(changeSelect);
         assert.equal(changeSelect.closest(".review-header"), null);
+        assert.equal(root.querySelector(".change-switcher .change-switcher-label")?.textContent, "Changes");
         const patchContext = root.querySelector<HTMLElement>(".patch-context");
         assert.ok(patchContext);
         assert.equal(patchContext.closest("section"), null);
@@ -156,15 +166,13 @@ test("DOM: keeps h2 PR title, h3 change title, dropdown outside top header, and 
         assert.ok(patchContext.querySelector('.patch-line[data-diff-line-index="3"].patch-line-annotated-implication'));
         assert.ok(root.querySelector(".change-sticky .change-title"));
         assert.ok(root.querySelector(".change-sticky .diff-bar"));
-        const generalImplications = root.querySelector<HTMLElement>(".implications-panel");
-        assert.ok(generalImplications);
-        assert.match(generalImplications.textContent ?? "", /Cross-cutting note without a single line\./);
+        assert.equal(root.querySelector(".implications-panel"), null);
         assert.ok(Array.from(root.querySelectorAll("button")).some((button) => button.textContent === "Refresh"));
         unmount();
     });
 });
 
-test("DOM: keeps anchored implications visible in the Implications panel when their file is not the active snippet", async () => {
+test("DOM: shows implications and findings only inline in their matching file", async () => {
     await withDom(async (root) => {
         const api: ReviewApi = {
             ...makeApi(async () => ({ ok: true, value: undefined })),
@@ -177,11 +185,18 @@ test("DOM: keeps anchored implications visible in the Implications panel when th
                         filePaths: ["src/app.ts", "src/app.mjs"],
                         implications: [
                             {
-                                text: "Compiled output note should remain visible when not the active snippet.",
+                                text: "Compiled output note should appear inline on its own file.",
                                 filePath: "src/app.mjs",
                                 evidence: "+const newLineA = 2;",
                             },
                         ],
+                        findings: [{
+                            severity: "medium",
+                            title: "Compiled output finding",
+                            explanation: "This issue is in the compiled output.",
+                            filePath: "src/app.mjs",
+                            evidence: "+const newLineA = 2;",
+                        }],
                     }],
                 },
             }),
@@ -191,13 +206,29 @@ test("DOM: keeps anchored implications visible in the Implications panel when th
         await viewModel.load();
         await flush();
 
+        assert.equal(root.querySelector(".implications-panel"), null);
         assert.equal(root.querySelector(".inline-implication-card"), null);
-        const generalImplications = root.querySelector<HTMLElement>(".implications-panel");
-        assert.ok(generalImplications);
+        assert.equal(root.querySelector(".inline-finding-card"), null);
+        assert.equal(root.querySelector(".finding"), null);
+        assert.equal(root.querySelector(".findings-section"), null);
+
+        const nextButton = Array.from(root.querySelectorAll<HTMLButtonElement>("button"))
+            .find((button) => button.textContent === "Next");
+        assert.ok(nextButton);
+        nextButton.click();
+        await flush();
+
+        assert.equal(root.querySelector(".snippet-heading a")?.textContent, "src/app.mjs");
         assert.match(
-            generalImplications.textContent ?? "",
-            /Compiled output note should remain visible when not the active snippet\./,
+            root.querySelector(".inline-implication-card")?.textContent ?? "",
+            /Compiled output note should appear inline on its own file\./,
         );
+        assert.match(
+            root.querySelector(".inline-finding-card")?.textContent ?? "",
+            /Compiled output finding/,
+        );
+        assert.equal(root.querySelector(".findings-section"), null);
+        assert.equal(root.querySelector(".implications-panel"), null);
         unmount();
     });
 });

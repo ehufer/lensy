@@ -49,6 +49,8 @@
   ],
   "rawAnalysis": {
     "summary": "Both C# and Scala billing services now apply half-even rounding to two decimal places and validate inputs before computing totals.",
+    "reviewEffort": "moderate",
+    "reviewEffortRationale": "Rounding behavior must remain consistent across both services, with validation and edge cases checked.",
     "changes": [
       {
         "priority": "high",

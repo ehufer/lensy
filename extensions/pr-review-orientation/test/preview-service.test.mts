@@ -22,6 +22,8 @@ function makeFixture(rawAnalysis: unknown): ReviewFixture {
 
 const rawAnalysis = {
     summary: "The access decision changes.",
+    reviewEffort: "high",
+    reviewEffortRationale: "The authorization outcome changes, so verify allowed and denied cases.",
     changes: [{
         priority: "high",
         title: "Deny by default",
