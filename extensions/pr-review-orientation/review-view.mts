@@ -563,22 +563,18 @@ function partitionChangeAnnotations(
             generalImplications.push(item);
             continue;
         }
-        if (item.filePath && item.evidence) {
-            if (filePath && lines && item.filePath === filePath) {
-                const range = findEvidenceAnchorRange(lines, item.evidence);
-                if (range !== null) {
-                    const bucket = implicationsByLine.get(range.endIndex) ?? [];
-                    bucket.push({ text: item.text, lineLabel: range.label });
-                    implicationsByLine.set(range.endIndex, bucket);
-                    for (let idx = range.startIndex; idx <= range.endIndex; idx += 1) {
-                        if (!lineHighlights.has(idx)) lineHighlights.set(idx, "implication");
-                    }
-                    inlineNoteCount += 1;
-                    continue;
+        if (item.filePath && item.evidence && filePath && lines && item.filePath === filePath) {
+            const range = findEvidenceAnchorRange(lines, item.evidence);
+            if (range !== null) {
+                const bucket = implicationsByLine.get(range.endIndex) ?? [];
+                bucket.push({ text: item.text, lineLabel: range.label });
+                implicationsByLine.set(range.endIndex, bucket);
+                for (let idx = range.startIndex; idx <= range.endIndex; idx += 1) {
+                    if (!lineHighlights.has(idx)) lineHighlights.set(idx, "implication");
                 }
-                generalImplications.push(item.text);
+                inlineNoteCount += 1;
+                continue;
             }
-            continue;
         }
         generalImplications.push(item.text);
     }

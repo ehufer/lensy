@@ -5,6 +5,7 @@ import {
     createDiffLineSelection,
     diffLineTargetAt,
     extendDiffLineSelection,
+    findEvidenceAnchorRange,
     formatDiffSelectionLabel,
     highlightCode,
     highlightDiffLines,
@@ -276,5 +277,28 @@ test("isStageableSelection allows same-side ranges and rejects mixed-side ranges
     assert.equal(isStageableSelection(rightRange, lines), true);
     assert.equal(isStageableSelection(mixedEndpoints, lines), false);
     assert.equal(isStageableSelection(rightSpanningDeleted, lines), false);
+});
+
+test("findEvidenceAnchorRange formats old and new ranges separately for mixed removal/addition evidence", () => {
+    const lines = parseUnifiedDiff([
+        "@@ -1,3 +1,2 @@",
+        "-a",
+        "-b",
+        "-c",
+        "+x",
+        "+y",
+    ].join("\n"));
+
+    const mixedSingle = findEvidenceAnchorRange(lines, "-c\n+x");
+    assert.deepEqual(mixedSingle, { startIndex: 3, endIndex: 4, label: "Old line 3, line 1" });
+
+    const mixedMulti = findEvidenceAnchorRange(lines, "-b\n-c\n+x\n+y");
+    assert.deepEqual(mixedMulti, { startIndex: 2, endIndex: 5, label: "Old lines 2–3, lines 1–2" });
+
+    const removedOnly = findEvidenceAnchorRange(lines, "-a\n-b");
+    assert.deepEqual(removedOnly, { startIndex: 1, endIndex: 2, label: "Old lines 1–2" });
+
+    const addedOnly = findEvidenceAnchorRange(lines, "+x");
+    assert.deepEqual(addedOnly, { startIndex: 4, endIndex: 4, label: "Line 1" });
 });
 

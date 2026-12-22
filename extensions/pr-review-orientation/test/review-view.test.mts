@@ -164,6 +164,44 @@ test("DOM: keeps h2 PR title, h3 change title, dropdown outside top header, and 
     });
 });
 
+test("DOM: keeps anchored implications visible in the Implications panel when their file is not the active snippet", async () => {
+    await withDom(async (root) => {
+        const api: ReviewApi = {
+            ...makeApi(async () => ({ ok: true, value: undefined })),
+            analyze: async () => ({
+                ok: true,
+                value: {
+                    ...analysis,
+                    changes: [{
+                        ...analysis.changes[0]!,
+                        filePaths: ["src/app.ts", "src/app.mjs"],
+                        implications: [
+                            {
+                                text: "Compiled output note should remain visible when not the active snippet.",
+                                filePath: "src/app.mjs",
+                                evidence: "+const newLineA = 2;",
+                            },
+                        ],
+                    }],
+                },
+            }),
+        };
+        const viewModel = createReviewViewModel(api);
+        const unmount = mountReviewView(root, viewModel);
+        await viewModel.load();
+        await flush();
+
+        assert.equal(root.querySelector(".inline-implication-card"), null);
+        const generalImplications = root.querySelector<HTMLElement>(".implications-panel");
+        assert.ok(generalImplications);
+        assert.match(
+            generalImplications.textContent ?? "",
+            /Compiled output note should remain visible when not the active snippet\./,
+        );
+        unmount();
+    });
+});
+
 test("DOM: staging replaces composer with hardened Pending cards and keeps multiple comments visible", async () => {
     await withDom(async (root) => {
         const viewModel = createReviewViewModel(makeApi(async () => ({ ok: true, value: undefined })));

@@ -298,24 +298,33 @@ function formatAnchorLineLabel(
     startIndex: number,
     endIndex: number,
 ): string {
-    let firstNum: number | null = null;
-    let lastNum: number | null = null;
-    let prefix = "";
+    let firstOld: number | null = null;
+    let lastOld: number | null = null;
+    let firstNew: number | null = null;
+    let lastNew: number | null = null;
     for (let i = startIndex; i <= endIndex; i += 1) {
         const line = lines[i];
         if (!line) continue;
-        const num = line.newLineNumber ?? line.oldLineNumber;
-        if (num === null) continue;
-        if (firstNum === null) {
-            firstNum = num;
-            prefix = line.newLineNumber === null ? "Old line" : "Line";
+        if (line.newLineNumber !== null) {
+            if (firstNew === null) firstNew = line.newLineNumber;
+            lastNew = line.newLineNumber;
+        } else if (line.oldLineNumber !== null) {
+            if (firstOld === null) firstOld = line.oldLineNumber;
+            lastOld = line.oldLineNumber;
         }
-        lastNum = num;
     }
-    if (firstNum === null || lastNum === null) return "";
-    if (firstNum === lastNum) return `${prefix} ${firstNum}`;
-    const plural = prefix === "Old line" ? "Old lines" : "Lines";
-    return `${plural} ${firstNum}–${lastNum}`;
+    if (firstOld !== null && firstNew !== null) {
+        const oldPart = firstOld === lastOld ? `Old line ${firstOld}` : `Old lines ${firstOld}–${lastOld}`;
+        const newPart = firstNew === lastNew ? `line ${firstNew}` : `lines ${firstNew}–${lastNew}`;
+        return `${oldPart}, ${newPart}`;
+    }
+    if (firstNew !== null && lastNew !== null) {
+        return firstNew === lastNew ? `Line ${firstNew}` : `Lines ${firstNew}–${lastNew}`;
+    }
+    if (firstOld !== null && lastOld !== null) {
+        return firstOld === lastOld ? `Old line ${firstOld}` : `Old lines ${firstOld}–${lastOld}`;
+    }
+    return "";
 }
 
 /** Finds the line range where an exact contiguous patch excerpt appears in parsed lines. */
